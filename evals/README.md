@@ -13,7 +13,7 @@ The stub agent uses the **deployed agent's own instructions and tool description
 
 `thresholds.json` sets the minimum score per suite. The purchasing-decisions gate is **1.0**: every case must pass, because each case is a business rule or a past incident. `run_offline_eval.py` exits non-zero below the gate, which is what CI blocks on.
 
-The trajectory suite's criteria are in `agent/test_config.json`. Tool trajectory must match exactly (1.0); the final response must reach a 0.4 ROUGE overlap with the reference, because wording legitimately varies. Across the suite, `thresholds.json` asks for **0.85** of the cases (6 of 7) to pass, because a model is not deterministic. That gate is a proposal for the Quality owner; any case that passed last time and fails now is still flagged as a regression, whatever the score.
+The trajectory suite's criteria are in `agent/test_config.json`. Tool trajectory must match exactly (1.0); the final response must reach a 0.4 ROUGE overlap with the reference, because wording legitimately varies. Across the suite, `thresholds.json` asks for **0.85** of the cases (6 of 7) to pass, because a model is not deterministic. Sensei, as Quality owner, approved 0.85 on 2026-12-18. Any case that passed last time and fails now is still flagged as a regression, whatever the score.
 
 ## Changing the golden dataset (GOV-13)
 
