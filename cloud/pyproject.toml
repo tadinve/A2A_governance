@@ -14,6 +14,7 @@ dependencies = [
     "google-cloud-secret-manager",
     "a2a-sdk[http-server]",
     "PyJWT>=2.8",
+    "google-cloud-firestore>=2.19",
 ]
 
 [tool.uv]

@@ -160,3 +160,85 @@ def test_retrying_an_intent_whose_order_was_rejected_does_not_raise_it_again(wor
     assert len(zoho.orders) == 1
     assert create_for(gov, "intent-B")["idempotent_replay"] is False
     assert len(zoho.orders) == 2
+
+
+# --- the check-then-create race, closed by a Firestore claim -------------------
+# Two simultaneous identical requests can both look up the reference, both find
+# nothing, and both create. A claim written with create() (fails if it exists),
+# in Firestore so every agent instance sees it, lets exactly one proceed.
+
+class AlreadyExists(Exception):
+    """Named like google.api_core.exceptions.AlreadyExists."""
+
+
+class FakeClaims:
+    def __init__(self, down=False):
+        self.docs, self.down = {}, down
+
+    def document(self, doc_id):
+        claims = self
+
+        class Doc:
+            def create(self, data):
+                if claims.down:
+                    raise ConnectionError("Firestore unavailable")
+                if doc_id in claims.docs:
+                    raise AlreadyExists(doc_id)
+                claims.docs[doc_id] = dict(data)
+
+            def update(self, fields):
+                claims.docs[doc_id].update(fields)
+
+        return Doc()
+
+
+@pytest.fixture
+def claimed_world(world, monkeypatch):
+    gov, zoho = world
+    claims = FakeClaims()
+    monkeypatch.setattr(gov, "_operation_claims", lambda: claims)
+    return gov, zoho, claims
+
+
+def test_a_simultaneous_identical_request_cannot_create_a_second_order(claimed_world):
+    gov, zoho, claims = claimed_world
+    second = {}
+    real_create = zoho.create_purchase_order
+
+    def create_while_another_request_arrives(org, body):
+        # The second request runs between the first's claim and its Zoho create:
+        # exactly the window in which both used to find nothing and both create.
+        try:
+            create(gov)
+        except gov.ZohoPolicyError as refused:
+            second["refused"] = str(refused)
+        return real_create(org, body)
+
+    zoho.create_purchase_order = create_while_another_request_arrives
+    first = create(gov)
+    assert "already being created by another request" in second["refused"]
+    assert len(zoho.orders) == 1 and first["idempotent_replay"] is False
+    assert claims.docs[REF]["state"] == "CREATED"
+    assert claims.docs[REF]["purchaseorder_id"] == first["purchaseorder_id"]
+
+
+def test_after_the_first_lands_the_same_request_is_a_replay(claimed_world):
+    gov, zoho, _ = claimed_world
+    first = create(gov)
+    again = create(gov)
+    assert again["idempotent_replay"] is True
+    assert again["purchaseorder_id"] == first["purchaseorder_id"] and len(zoho.orders) == 1
+
+
+def test_if_the_claim_cannot_be_written_nothing_is_created(world, monkeypatch):
+    gov, zoho = world
+    monkeypatch.setattr(gov, "_operation_claims", lambda: FakeClaims(down=True))
+    with pytest.raises(gov.ZohoPolicyError, match="Could not claim"):
+        create(gov)
+    assert zoho.orders == {}
+
+
+def test_claims_are_off_unless_configured(monkeypatch):
+    gov = golden.governance_module()
+    monkeypatch.delenv("OPERATION_CLAIMS", raising=False)
+    assert gov._operation_claims() is None

@@ -21,6 +21,8 @@ REQUIREMENTS = [
     "google-cloud-secret-manager>=2.20",
     "requests>=2.31",
     "google-cloud-kms>=3.0",
+    # Operation claims (governance._operation_claims): state goes to Firestore.
+    "google-cloud-firestore>=2.19",
     # Cloud Trace for this agent -- see procurement_a2a/telemetry.py.
     "opentelemetry-sdk",
     "opentelemetry-exporter-gcp-trace",
@@ -77,6 +79,9 @@ def main() -> int:
     env_vars["GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY"] = "true"
     # GOV-15: deploy-time kill switch; WRITES_PAUSED=true bash cloud/... pauses writes.
     env_vars["WRITES_PAUSED"] = os.environ.get("WRITES_PAUSED", "false")
+    # Claim each operation in Firestore before creating it in Zoho: closes the
+    # race where two simultaneous identical requests both create an order.
+    env_vars["OPERATION_CLAIMS"] = "firestore"
     optional_org_id = os.environ.get("ZOHO_ORGANIZATION_ID", "").strip()
     if optional_org_id:
         env_vars["ZOHO_ORGANIZATION_ID"] = optional_org_id

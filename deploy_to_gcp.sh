@@ -279,6 +279,9 @@ if [[ $ENABLE_STATUS -ne 0 ]]; then
 fi
 info "done"
 
+step "1b. Firestore database (all durable state; nothing is kept inside Cloud Run)"
+bash "$CLOUD_ROOT/ensure_firestore.sh" "$PROJECT_ID" "$REGION"
+
 step "2. KMS signing key"
 "$PY" "$CLOUD_ROOT/setup_kms_signing.py"
 KMS_SIGNING_KEY="projects/${PROJECT_ID}/locations/${REGION}/keyRings/a2a-demo-delegation/cryptoKeys/delegation-issuer/cryptoKeyVersions/1"
@@ -372,6 +375,18 @@ else
   info "WARNING: could not resolve principal/resource; grant this by hand -- see"
   info "  cloud/iam_binding.py and the 'authentication is not authorization' demo"
   info "  in cloud/DEPLOYED_AGENTS.md"
+fi
+
+# The A2A Procurement Agent claims each operation in Firestore before creating
+# it in Zoho (OPERATION_CLAIMS=firestore). Without this grant every create is
+# refused, safely ("Could not claim"), so say so loudly rather than fail later.
+A2A_PRINCIPAL="$("$PY" "$CLOUD_ROOT/registry_principals.py" --print-principal "Procurement Agent (A2A)" 2>/dev/null || true)"
+if [[ -n "$A2A_PRINCIPAL" ]] && gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+     --member "$A2A_PRINCIPAL" --role roles/datastore.user --condition=None --quiet >/dev/null; then
+  info "granted roles/datastore.user to the A2A Procurement Agent (operation claims)"
+else
+  info "WARNING: could not grant roles/datastore.user to the A2A Procurement Agent;"
+  info "  until it is granted, its purchase-order creates are refused (fail closed)."
 fi
 
 if [[ "$SKIP_SEED" == false ]]; then

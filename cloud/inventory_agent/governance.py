@@ -544,6 +544,34 @@ def draft_hash(po: dict[str, Any]) -> str:
         json.dumps(approved, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+_CLAIMS: Any = None
+
+
+def _operation_claims() -> Any:
+    """Firestore collection holding one claim per operation, or None when off.
+
+    Closes the check-then-create race: two simultaneous requests for the same
+    operation can both look up the reference, both find nothing, and both
+    create. A claim written with create() -- which fails if the document exists
+    -- lets exactly one of them proceed. Firestore, not process memory: two
+    agent instances must see the same claim (design rule: no state inside
+    compute). On when OPERATION_CLAIMS=firestore (set for the A2A Procurement
+    Agent by cloud/deploy_a2a.py).
+    """
+    global _CLAIMS
+    if os.getenv("OPERATION_CLAIMS", "").strip().lower() != "firestore":
+        return None
+    if _CLAIMS is None:
+        from google.cloud import firestore
+        _CLAIMS = firestore.Client(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None).collection(
+            "operation_claims")
+    return _CLAIMS
+
+
+def _already_exists(exc: Exception) -> bool:
+    return type(exc).__name__ in {"AlreadyExists", "Conflict"}
+
+
 def create_draft(item_id: str, quantity: int, rate: float, vendor_id: str,
                  reference_number: str) -> dict[str, Any]:
     """Create a real purchase order in Zoho and submit it for human approval.
@@ -584,6 +612,36 @@ def create_draft(item_id: str, quantity: int, rate: float, vendor_id: str,
     if quantity <= 0:
         raise ValueError("Quantity must be positive")
 
+    # Claim the operation before writing to Zoho, so a simultaneous identical
+    # request cannot also create. Losing the claim means another request holds
+    # it: if its order is already in Zoho, replay it; if not, it is still in
+    # flight (or was interrupted), and creating another would risk a duplicate.
+    claims = _operation_claims()
+    claim = None
+    if claims is not None:
+        claim = claims.document(reference_number.replace("/", "%2F"))
+        try:
+            claim.create({"reference_number": reference_number, "state": "CLAIMED",
+                          "item_id": str(item_id), "quantity": quantity,
+                          "claimed_at": time.time()})
+        except Exception as exc:  # noqa: BLE001
+            if not _already_exists(exc):
+                raise ZohoPolicyError(
+                    f"Could not claim {reference_number} ({type(exc).__name__}). Refusing "
+                    f"to create a possible duplicate.") from None
+            try:
+                existing = _find_by_reference(org, item_id, reference_number)
+            except Exception:
+                existing = None
+            if existing:
+                existing["draft_hash"] = draft_hash(existing)
+                existing["idempotent_replay"] = True
+                return existing
+            raise ZohoPolicyError(
+                f"{reference_number} is already being created by another request and is "
+                f"not in Zoho yet. Retry shortly; if it persists, reconcile by reference "
+                f"number in Zoho before retrying.") from None
+
     created = zoho_mcp.create_purchase_order(org, {
         "vendor_id": str(vendor_id),
         "reference_number": reference_number,
@@ -604,6 +662,11 @@ def create_draft(item_id: str, quantity: int, rate: float, vendor_id: str,
 
     created["draft_hash"] = draft_hash(created)
     created["idempotent_replay"] = False
+    if claim is not None:
+        try:
+            claim.update({"state": "CREATED", "purchaseorder_id": po_id})
+        except Exception:  # noqa: BLE001 - the order exists; the claim already blocks a duplicate
+            pass
     return created
 
 

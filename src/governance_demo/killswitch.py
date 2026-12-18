@@ -8,10 +8,13 @@ UI's in-instance state.
 Two ways to pause, checked in this order:
   1. WRITES_PAUSED=true in the environment: set at deploy time, survives
      restarts. Use it when the pause must outlive the running instance.
-  2. A pause record in KILL_SWITCH_FILE (default runtime/writes_paused): set
-     and cleared at runtime by scripts/kill_switch.py or the UI's operator
-     endpoint. Instance-local on Cloud Run, so a new revision starts unpaused
-     unless (1) is also set -- documented in docs/RELEASE.md.
+  2. A pause record, set and cleared at runtime by scripts/kill_switch.py or
+     the UI's operator endpoint. Where it lives is KILL_SWITCH_STORE:
+       * ``firestore`` (Cloud Run): document ops/writes_paused. Design rule, no
+         state inside compute: a file on the instance would vanish when the UI
+         scales to zero, silently resuming writes nobody decided to resume.
+         If Firestore cannot be read, writes count as paused (fail closed).
+       * ``file`` (default, local): KILL_SWITCH_FILE, default runtime/writes_paused.
 
 Reads are never paused: an operator who stops writes still needs to see stock
 and open orders. Pausing and resuming are audited (WRITES_PAUSED,
@@ -32,17 +35,39 @@ def _path() -> Path:
     return Path(os.getenv("KILL_SWITCH_FILE", "runtime/writes_paused"))
 
 
+def _in_firestore() -> bool:
+    return os.getenv("KILL_SWITCH_STORE", "file").strip().lower() == "firestore"
+
+
+_DOC = ("ops", "writes_paused")
+
+
+def _read_record() -> dict[str, Any] | None:
+    """The runtime pause record, or None when there is none. Raises if it
+    cannot be read -- the caller decides that unknown means paused."""
+    if _in_firestore():
+        from . import docstore
+        return docstore.shared().get(*_DOC)
+    path = _path()
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text() or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
 def status() -> dict[str, Any]:
     if os.getenv("WRITES_PAUSED", "").strip().lower() in {"1", "true", "yes"}:
         return {"paused": True, "source": "environment", "reason": "WRITES_PAUSED is set at deploy time"}
-    path = _path()
-    if path.exists():
-        try:
-            state = json.loads(path.read_text() or "{}")
-        except json.JSONDecodeError:
-            state = {}
-        # An unreadable pause record still pauses: failing open here would turn
-        # a corrupted file into an unpaused system.
+    try:
+        state = _read_record()
+    except Exception as exc:  # noqa: BLE001 - unknown is not "not paused"
+        # Failing open here would turn an outage of the pause store into an
+        # unpaused system. A corrupted or unreadable record pauses too.
+        return {"paused": True, "source": "unknown",
+                "reason": f"pause record unreadable ({type(exc).__name__}); failing closed"}
+    if state is not None:
         return {"paused": True, "source": "runtime", **state}
     return {"paused": False}
 
@@ -50,10 +75,14 @@ def status() -> dict[str, Any]:
 def pause(by: str, reason: str) -> dict[str, Any]:
     if not reason.strip():
         raise ValueError("a pause needs a reason: the next operator has to know why")
-    path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     state = {"by": by, "reason": reason.strip(), "at": int(time.time())}
-    path.write_text(json.dumps(state))
+    if _in_firestore():
+        from . import docstore
+        docstore.shared().set(*_DOC, state)
+    else:
+        path = _path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
     record("kill-switch", "WRITES_PAUSED", by=by, reason=state["reason"])
     return status()
 
@@ -62,7 +91,11 @@ def resume(by: str) -> dict[str, Any]:
     before = status()
     if before.get("source") == "environment":
         raise RuntimeError("paused by WRITES_PAUSED at deploy time; redeploy without it to resume")
-    _path().unlink(missing_ok=True)
+    if _in_firestore():
+        from . import docstore
+        docstore.shared().delete(*_DOC)
+    else:
+        _path().unlink(missing_ok=True)
     if before["paused"]:
         record("kill-switch", "WRITES_RESUMED", by=by, paused_by=before.get("by"),
                paused_for_s=int(time.time()) - int(before.get("at", time.time())))

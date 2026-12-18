@@ -41,7 +41,7 @@ bash deploy_to_gcp.sh "$GOOGLE_CLOUD_PROJECT"
 
 | Component | How it is deployed | How to roll back | Caveat |
 |---|---|---|---|
-| Purchasing UI (Cloud Run `a2a-inventory-ui`) | New revision per image; the tag is a digest of the source | `gcloud run revisions list --service a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION`, then `gcloud run services update-traffic a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION --to-revisions PREVIOUS=100` | UI state (runs, drafts, approvals) is SQLite inside the instance and **does not survive a revision change**. Pending approvals must be re-requested. Durable state is a known gap. |
+| Purchasing UI (Cloud Run `a2a-inventory-ui`) | New revision per image; the tag is a digest of the source | `gcloud run revisions list --service a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION`, then `gcloud run services update-traffic a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION --to-revisions PREVIOUS=100` | UI state (runs, drafts, approvals, submission claims, pause record) is in Firestore, so a rollback keeps pending approvals. Check that the old revision's code reads the same Firestore record shapes (`tests/test_store_contract.py`). |
 | Auth Broker (Cloud Run `a2a-auth-broker`) | Same | Same command, service `a2a-auth-broker` | The signing key is in KMS, so a rollback doesn't change keys. |
 | Agents (Agent Engine) | `deploy_agents.sh` and `deploy_a2a.py` **update the engines in place**; there are no revisions to switch | Check out the previous release tag and redeploy: `git checkout release-…-<prev>` then `bash deploy_to_gcp.sh "$GOOGLE_CLOUD_PROJECT"` | Slower (minutes per agent). Snapshot the engines first if unsure (`cloud/rollback/pre_kms_cutover.json` shows the format). |
 | Observability (`cloud/observability/`) | `setup_observability.sh --apply` | Re-run it from the previous tag with `--replace` | Alert history is kept. |
@@ -66,7 +66,7 @@ Every pause, resume and refused write is audited, and the *writes paused* alert 
 
 - **No branch protection; work is directly on `main`.** CI runs on every push, but a failing run does not block it. The gate is advisory until a pull-request flow and branch protection are turned on.
 - **Agent Engine has no traffic splitting,** so there's no canary for the agents. A canary would mean deploying a second engine and routing a share of A2A calls to it (Chapter 6).
-- **UI state is instance-local SQLite.** Rollback, scale-out and scale-to-zero all lose it. The fix is Firestore (design rule: no state inside Cloud Run; Firestore bills per operation and storage, with no idle compute). Cloud SQL is ruled out: it bills for its instance while idle.
+- **No multi-instance test for the UI yet.** Its state is in Firestore (design rule: no state inside compute), so more than one instance is safe in principle; `max-instances` stays 1 until a test proves it. The Firestore code path itself is first exercised against real Firestore in the lab; locally it is tested through an in-memory store with the same semantics.
 
 ## 7. Owner decisions (2026-12-18)
 

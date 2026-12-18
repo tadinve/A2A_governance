@@ -2,20 +2,17 @@
 # Deploy the Inventory & Purchasing UI to Cloud Run.
 #
 # The UI is where a human reviews and approves a draft, so its state is the
-# evidence that approval happened. Two consequences shape this deployment:
+# evidence that approval happened. Design rule: no state inside compute. Runs,
+# drafts, approvals, submission claims, the activity log and the operator's
+# pause record live in Firestore (INVENTORY_UI_STORE=firestore,
+# KILL_SWITCH_STORE=firestore), never on the instance. So the service:
 #
-#   * it is capped at one instance (max-instances 1; min-instances 0 by
-#     default, so an idle UI costs nothing). Approval records and submission
-#     idempotency claims live in SQLite on the instance filesystem, so a second
-#     instance would hold a second, divergent copy: an approval granted on one
-#     would be invisible to the other, and the submission guard that stops a
-#     draft being ordered twice would stop guarding. One instance makes that
-#     impossible rather than unlikely;
-#   * that state does NOT survive a new revision. Redeploying starts an empty
-#     database. Acceptable for a demonstration, not for anything real -- see
-#     SECURITY_NOTES.md. Moving to Firestore is the fix (design rule: no state
-#     inside Cloud Run; Firestore has no idle compute charge, Cloud SQL does),
-#     and store.py is the only module that would change.
+#   * scales to zero when idle (min-instances 0) and costs nothing, without
+#     losing a pending approval -- the instance holds nothing worth keeping;
+#   * survives a new revision, a rollback and the reaper the same way;
+#   * keeps max-instances 1 for now. Firestore would allow more (every
+#     guarantee is a Firestore create() or transaction, not an instance lock);
+#     raise it once a multi-instance test exists.
 set -euo pipefail
 
 PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?set GOOGLE_CLOUD_PROJECT}"
@@ -81,6 +78,14 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member "serviceAccount:${SA_EMAIL}" \
   --role roles/iam.securityReviewer --condition=None >/dev/null 2>&1 || true
 info "cloudtrace.agent, iam.securityReviewer"
+
+# State: Firestore, not the instance (design rule: no state inside compute).
+# datastore.user reads and writes documents and nothing broader. Not swallowed
+# like the two above: without it every page load fails.
+bash "$REPO_ROOT/cloud/ensure_firestore.sh" "$PROJECT_ID" "$REGION"
+retry_iam gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member "serviceAccount:${SA_EMAIL}" --role roles/datastore.user --condition=None --quiet
+info "datastore.user (Firestore: runs, drafts, approvals, pause record)"
 
 step "Session secret"
 # Cookies are signed with this. Generated in the container by default, which on
@@ -182,19 +187,16 @@ EXECUTION_MODE="direct"
 # `gcloud run services proxy` on localhost; its Origin must be trusted or the
 # same-origin check refuses every action. Exact origins, comma-separated.
 TRUSTED_ORIGINS="${TRUSTED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}"
-ENV_VARS="^@^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=${REGION}@TRACE_EXPORTER=gcp@ZOHO_ORGANIZATION_ID=${ZOHO_ORGANIZATION_ID}@DEMO_SKU=${DEMO_SKU}@ZOHO_REORDER_POLICY=${ZOHO_REORDER_POLICY}@EXECUTION_MODE=${EXECUTION_MODE}@INVENTORY_AGENT_RESOURCE=${INVENTORY_AGENT_RESOURCE}@TRUSTED_ORIGINS=${TRUSTED_ORIGINS}@WRITES_PAUSED=${WRITES_PAUSED:-false}"
+ENV_VARS="^@^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=${REGION}@TRACE_EXPORTER=gcp@ZOHO_ORGANIZATION_ID=${ZOHO_ORGANIZATION_ID}@DEMO_SKU=${DEMO_SKU}@ZOHO_REORDER_POLICY=${ZOHO_REORDER_POLICY}@EXECUTION_MODE=${EXECUTION_MODE}@INVENTORY_AGENT_RESOURCE=${INVENTORY_AGENT_RESOURCE}@TRUSTED_ORIGINS=${TRUSTED_ORIGINS}@WRITES_PAUSED=${WRITES_PAUSED:-false}@INVENTORY_UI_STORE=firestore@KILL_SWITCH_STORE=firestore"
 
 # One label records the entire desired state -- the image and every environment
 # variable -- so "does this actually need redeploying?" is a single comparison
 # instead of a field-by-field diff against the running revision. Anything that
 # would change the container changes this digest; anything that would not,
 # does not, and the instance (and its approval database) survives untouched.
-# Scale to zero by default so an idle UI costs nothing. The price: approval
-# records live in SQLite on the instance, so they are lost when Cloud Run stops
-# the idle instance (minutes after the last request), as on any new revision.
-# For a live demo where pending approvals must survive a pause:
-#   UI_MIN_INSTANCES=1 bash cloud/deploy_inventory_ui.sh
-# max-instances stays 1 either way: two instances would hold two divergent databases.
+# Scale to zero by default so an idle UI costs nothing; its state is in
+# Firestore, so nothing is lost. A warm instance only avoids the cold start of
+# the first request, for a live demo:  UI_MIN_INSTANCES=1 bash cloud/deploy_inventory_ui.sh
 UI_MIN_INSTANCES="${UI_MIN_INSTANCES:-0}"
 DESIRED_CONFIG="$(printf '%s' "${IMAGE}|${ENV_VARS}|min=${UI_MIN_INSTANCES}" | "${SHA_CMD[@]}" | cut -c1-12)"
 CURRENT_CONFIG="$(gcloud run services describe "$SERVICE" \

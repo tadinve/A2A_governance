@@ -107,9 +107,10 @@ this demo is built on cannot work.
 
 The UI is deployed `--no-allow-unauthenticated`, and Cloud Run does no
 interactive browser sign-in, so reach it with
-`gcloud run services proxy a2a-inventory-ui --region us-central1`. It is pinned
-to a single instance because its state is SQLite on the instance filesystem;
-that state does not survive a new revision. See [SECURITY_NOTES.md](SECURITY_NOTES.md).
+`gcloud run services proxy a2a-inventory-ui --region us-central1`. It keeps no
+state on the instance: runs, drafts, approvals and the operator pause record are
+in Firestore, so it scales to zero when idle and survives new revisions. Locally
+the same store runs on SQLite. See [SECURITY_NOTES.md](SECURITY_NOTES.md).
 
 ## Read next
 

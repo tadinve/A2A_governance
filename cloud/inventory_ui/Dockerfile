@@ -15,9 +15,10 @@ COPY config/ /app/config/
 # rather than keeping a second copy that can drift from what the agents run.
 COPY cloud/inventory_agent/ /app/cloud/inventory_agent/
 
-# Writable state lives here. On Cloud Run this is instance-local and does not
-# survive a new revision -- see deploy_inventory_ui.sh, which pins the service
-# to a single instance so that at least it is never *inconsistent*.
+# Local scratch only. On Cloud Run every durable record is in Firestore
+# (INVENTORY_UI_STORE=firestore, set at deploy); the SQLite path below is the
+# local-development default and is unused there. The session secret comes from
+# Secret Manager (SESSION_SECRET), not this file.
 RUN mkdir -p /app/runtime
 ENV PYTHONPATH=/app/src \
     INVENTORY_UI_DB=/app/runtime/inventory_ui.sqlite3 \

@@ -122,3 +122,15 @@ no longer exists.
 | KMS key, Secret Manager, Artifact Registry images, BigQuery, sinks, metrics, alerts, dashboard | Cents per month | Kept (a redeploy needs the key and secrets) |
 
 `cloud/deploy_reaper.sh --apply` deploys Cloud Run Job `a2a-reaper`, run by Cloud Scheduler at the top of every even hour (Pacific). It deletes only what this repo deploys (agents by display name, services named `a2a-*`), skips anything changed in the last 30 minutes, and leaves the lab's own infrastructure alone. Redeploy with `bash deploy_to_gcp.sh`; it recreates whatever is missing. For a long session: `gcloud scheduler jobs pause a2a-reaper --location us-central1` (then `resume`).
+
+## State: Firestore, never the instance
+
+Design rule: nothing we run on Cloud Run or Agent Runtime keeps state that must outlive a request. Firestore holds it, because it bills per operation and storage with no idle compute (free tier: 50,000 reads, 20,000 writes and 20,000 deletes a day, 1 GiB stored, for one database per project). Cloud SQL, AlloyDB, Spanner and Memorystore are ruled out: they bill while idle.
+
+| Collection | Written by | What |
+|---|---|---|
+| `ui_runs`, `ui_drafts`, `ui_approvals`, `ui_submissions`, `ui_activity` | Purchasing UI (`src/inventory_ui/store_firestore.py`) | Runs, drafts, one decision per draft version, one submission per key, the activity log |
+| `ops/writes_paused` | Kill switch (`src/governance_demo/killswitch.py`) | The operator's pause; unreadable means paused |
+| `operation_claims` | A2A Procurement Agent (`governance._operation_claims`) | One claim per operation before the Zoho create: closes the race where two identical requests both create |
+
+`cloud/ensure_firestore.sh` creates the database once (Native mode, in the deployment region; PITR and backups left off). The reaper does not delete it: storage costs cents and the data should outlive a redeploy.

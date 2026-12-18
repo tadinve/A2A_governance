@@ -165,3 +165,53 @@ def test_the_agents_refuse_to_create_while_writes_paused_at_deploy_time(monkeypa
     monkeypatch.setenv("WRITES_PAUSED", "true")
     with pytest.raises(gov.ZohoPolicyError, match="paused"):
         gov.create_draft(item_id="i1", quantity=5, rate=1.0, vendor_id="v1", reference_number="r1")
+
+
+# --- on Cloud Run the pause record lives in Firestore --------------------------
+# Design rule: no state inside compute. A pause stored as a file on the UI
+# instance vanished when the instance scaled to zero, resuming writes silently.
+
+@pytest.fixture
+def firestore_switch(monkeypatch):
+    from governance_demo import docstore
+    monkeypatch.setenv("KILL_SWITCH_STORE", "firestore")
+    shared = docstore.MemoryDocStore()
+    docstore.use(shared)
+    yield shared
+    docstore.use(None)
+
+
+def test_in_firestore_mode_a_pause_round_trips_and_leaves_no_file(firestore_switch, isolated):
+    assert killswitch.status() == {"paused": False}
+    killswitch.pause("operator@example.com", "incident 42")
+    assert killswitch.status()["paused"] is True
+    assert firestore_switch.get("ops", "writes_paused")["reason"] == "incident 42"
+    assert not (isolated / "writes_paused").exists(), "nothing written to the instance disk"
+    killswitch.resume("operator@example.com")
+    assert killswitch.status() == {"paused": False}
+
+
+def test_a_pause_survives_the_instance_going_away(firestore_switch):
+    """A new instance (fresh process state) sees the same pause: it is in Firestore."""
+    from governance_demo import docstore
+    killswitch.pause("operator@example.com", "survives scale to zero")
+    docstore.use(firestore_switch)          # what a new instance would connect to
+    assert killswitch.status()["reason"] == "survives scale to zero"
+
+
+def test_an_unreadable_pause_store_fails_closed(monkeypatch):
+    from governance_demo import docstore
+
+    class Down(docstore.MemoryDocStore):
+        def get(self, collection, doc_id):
+            raise ConnectionError("Firestore unavailable")
+
+    monkeypatch.setenv("KILL_SWITCH_STORE", "firestore")
+    docstore.use(Down())
+    try:
+        state = killswitch.status()
+        assert state["paused"] is True and state["source"] == "unknown"
+        with pytest.raises(killswitch.WritesPaused):
+            killswitch.guard("test-component")
+    finally:
+        docstore.use(None)
