@@ -10,7 +10,14 @@ if [ -f "$UV_PROJECT_ENVIRONMENT/bin/activate" ]; then
   source "$UV_PROJECT_ENVIRONMENT/bin/activate"
 fi
 
-export GOOGLE_CLOUD_PROJECT=agentswarm-975   # the one GCP project for everything; edit here when it changes
+export GOOGLE_CLOUD_PROJECT=qwiklabs-gcp-03-718c611adc54   # the one GCP project for everything; edit here when it changes
 # A region, not "global": Agent Engine, Cloud Run, KMS and Artifact Registry are regional.
 export GOOGLE_CLOUD_LOCATION=us-central1
 export GOOGLE_GENAI_USE_VERTEXAI=True
+gcloud config set project "$GOOGLE_CLOUD_PROJECT" 2>/dev/null
+
+# Lab project (qwiklabs-...): its account expires, so check the logins on every source.
+# Note: this sets the active gcloud project for the whole machine, not just this terminal.
+gcloud projects describe "$GOOGLE_CLOUD_PROJECT" >/dev/null 2>&1 || gcloud auth login
+gcloud config set project "$GOOGLE_CLOUD_PROJECT" 2>/dev/null
+gcloud auth application-default print-access-token >/dev/null 2>&1 || gcloud auth application-default login
