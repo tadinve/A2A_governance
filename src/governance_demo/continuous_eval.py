@@ -119,6 +119,25 @@ def baseline(history: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def suite_baselines(history: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per suite, the last non-drill run in which that suite actually ran.
+
+    A run where a suite errored is no baseline for it: comparing against an
+    error compares nothing, so the next night's regression would go unflagged.
+    Returns the same shape as a history entry, for ``compare``, plus the run
+    each suite's baseline came from."""
+    suites: dict[str, dict[str, Any]] = {}
+    run_ids: dict[str, str] = {}
+    for entry in reversed(history):
+        if entry.get("injected_fault"):
+            continue
+        for name, result in (entry.get("suites") or {}).items():
+            if name not in suites and "error" not in result:
+                suites[name] = result
+                run_ids[name] = entry.get("run_id")
+    return {"suites": suites, "run_ids": run_ids}
+
+
 def compare(previous: dict[str, Any] | None, suites: dict[str, dict[str, Any]]) -> dict[str, Any]:
     newly_failing: dict[str, list[str]] = {}
     newly_passing: dict[str, list[str]] = {}
@@ -166,7 +185,8 @@ def run(history: list[dict[str, Any]], *, fault: str | None = None, include_agen
     if include_agent:
         suites["agent_trajectory"] = (agent_runner or agent_suite)()
     previous = baseline(history)
-    comparison = compare(previous, suites)
+    per_suite = suite_baselines(history)
+    comparison = compare(per_suite, suites)
     dataset = golden.file_digest()
     entry = {
         "run_id": f"eval-{started.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}",
@@ -179,6 +199,7 @@ def run(history: list[dict[str, Any]], *, fault: str | None = None, include_agen
         "injected_fault": fault or None,
         "suites": suites,
         "previous_run_id": previous["run_id"] if previous else None,
+        "baseline_run_ids": per_suite["run_ids"],
         "dataset_changed": bool(previous) and previous.get("golden_sha256") != dataset,
         **comparison,
     }

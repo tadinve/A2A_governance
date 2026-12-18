@@ -9,7 +9,7 @@ version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "google-cloud-aiplatform[adk,agent_engines]",
-    "google-adk[gcp,otel-gcp]==2.6.0",
+    "google-adk[eval,gcp,otel-gcp]==2.6.0",
     "google-cloud-kms",
     "google-cloud-secret-manager",
     "a2a-sdk[http-server]",

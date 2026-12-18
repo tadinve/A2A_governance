@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
             say(f"  {name}: {suite['passed']}/{suite['total']} score {suite['score']} (gate {suite['gate']})"
                 + (f"  failing {suite['failed_ids']}" if suite["failed_ids"] else ""))
     for name, ids in entry["newly_failing"].items():
-        say(f"  REGRESSION in {name}: newly failing {ids} (vs {entry['previous_run_id']})")
+        say(f"  REGRESSION in {name}: newly failing {ids} (vs {entry.get('baseline_run_ids', {}).get(name, entry['previous_run_id'])})")
     for name, ids in entry["newly_passing"].items():
         say(f"  recovered in {name}: {ids}")
     if entry["dataset_changed"]:

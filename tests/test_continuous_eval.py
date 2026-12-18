@@ -100,6 +100,23 @@ def test_a_suite_that_cannot_run_is_an_error_not_a_zero():
     assert "score" not in entry["suites"]["agent_trajectory"]
 
 
+def test_an_errored_run_is_not_the_baseline_for_the_suite_that_errored():
+    # The first cloud run (2026-12-18) errored on the agent suite. The next
+    # run's regression must still be caught against the last run that worked,
+    # even when the score stays above the 0.85 gate.
+    ids = ["a", "b", "c", "d", "e", "f", "g"]
+    good = {"score": 1.0, "passed": 7, "total": 7, "gate": 0.85, "case_ids": ids, "failed_ids": []}
+    worse = {**good, "score": 0.8571, "passed": 6, "failed_ids": ["c"]}
+    first = ce.run([], include_agent=True, agent_runner=lambda: good)
+    broken = ce.run([first], include_agent=True, agent_runner=lambda: {"error": "adk eval did not run"})
+    assert broken["status"] == "error"
+    after = ce.run([first, broken], include_agent=True, agent_runner=lambda: worse)
+    assert after["newly_failing"] == {"agent_trajectory": ["c"]}
+    assert after["status"] == "regression"
+    assert after["baseline_run_ids"]["agent_trajectory"] == first["run_id"]
+    # The suite that did run in the errored night still uses that night.
+    assert after["baseline_run_ids"]["purchasing_decisions"] == broken["run_id"]
+
 def test_the_agent_suite_result_is_compared_like_any_other():
     good = {"score": 1.0, "passed": 2, "total": 2, "gate": 0.85, "case_ids": ["x", "y"], "failed_ids": []}
     bad = {**good, "score": 0.5, "passed": 1, "failed_ids": ["y"]}
@@ -272,3 +289,11 @@ def test_the_job_image_contains_everything_the_suites_read():
     for needed in ("COPY src/", "COPY evals/", "COPY cloud/inventory_agent/",
                    "COPY scripts/eval_job.py", "uv sync --project /app/cloud --frozen"):
         assert needed in dockerfile, needed
+
+
+def test_the_job_image_installs_the_adk_eval_extra():
+    # Without google-adk[eval], `adk eval` refuses to start and the agent suite
+    # can only ever report ERROR (first cloud run, 2026-12-18).
+    pyproject = (ROOT / "cloud" / "pyproject.toml").read_text()
+    adk = re.search(r'"google-adk\[([^\]]*)\]', pyproject)
+    assert adk and "eval" in adk.group(1).split(","), "cloud/pyproject.toml needs google-adk[eval]"

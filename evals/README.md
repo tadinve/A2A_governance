@@ -37,7 +37,7 @@ A gate at release time only checks what changed in the code. The model, the plat
 | History | One JSON line per run in `gs://PROJECT-a2a-eval-history/eval_history.jsonl` (versioned bucket); locally `evidence/eval_history.jsonl` |
 | Signal | One structured log line per run (`message: EVAL_RUN`) → metric `a2a_eval_runs` by status → alert *A2A: scheduled evaluation failed*, dashboard tile 9, BigQuery (`cloud/observability/queries/eval_history.sql`) |
 
-Each run records the **commit, golden-dataset hash and model**, then compares itself with the previous non-drill run:
+Each run records the **commit, golden-dataset hash and model**, then compares each suite with the last non-drill run in which that suite actually ran (a run where a suite errored is never that suite's baseline, or the next regression would go unflagged):
 
 | Status | Meaning |
 |---|---|
