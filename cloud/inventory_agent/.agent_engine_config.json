@@ -1,3 +1,4 @@
 {
-  "identity_type": "AGENT_IDENTITY"
+  "identity_type": "AGENT_IDENTITY",
+  "min_instances": 0
 }

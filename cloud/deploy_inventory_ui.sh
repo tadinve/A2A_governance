@@ -4,7 +4,8 @@
 # The UI is where a human reviews and approves a draft, so its state is the
 # evidence that approval happened. Two consequences shape this deployment:
 #
-#   * it is pinned to exactly one instance. Approval records and submission
+#   * it is capped at one instance (max-instances 1; min-instances 0 by
+#     default, so an idle UI costs nothing). Approval records and submission
 #     idempotency claims live in SQLite on the instance filesystem, so a second
 #     instance would hold a second, divergent copy: an approval granted on one
 #     would be invisible to the other, and the submission guard that stops a
@@ -187,7 +188,14 @@ ENV_VARS="^@^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=${REGION}@
 # instead of a field-by-field diff against the running revision. Anything that
 # would change the container changes this digest; anything that would not,
 # does not, and the instance (and its approval database) survives untouched.
-DESIRED_CONFIG="$(printf '%s' "${IMAGE}|${ENV_VARS}" | "${SHA_CMD[@]}" | cut -c1-12)"
+# Scale to zero by default so an idle UI costs nothing. The price: approval
+# records live in SQLite on the instance, so they are lost when Cloud Run stops
+# the idle instance (minutes after the last request), as on any new revision.
+# For a live demo where pending approvals must survive a pause:
+#   UI_MIN_INSTANCES=1 bash cloud/deploy_inventory_ui.sh
+# max-instances stays 1 either way: two instances would hold two divergent databases.
+UI_MIN_INSTANCES="${UI_MIN_INSTANCES:-0}"
+DESIRED_CONFIG="$(printf '%s' "${IMAGE}|${ENV_VARS}|min=${UI_MIN_INSTANCES}" | "${SHA_CMD[@]}" | cut -c1-12)"
 CURRENT_CONFIG="$(gcloud run services describe "$SERVICE" \
   --project "$PROJECT_ID" --region "$REGION" \
   --format='value(metadata.labels.a2aconfig)' 2>/dev/null || true)"
@@ -202,7 +210,7 @@ else
     --image "$IMAGE" \
     --service-account "$SA_EMAIL" \
     --no-allow-unauthenticated \
-    --min-instances 1 --max-instances 1 --timeout 300 \
+    --min-instances "$UI_MIN_INSTANCES" --max-instances 1 --timeout 300 \
     --no-cpu-throttling \
     --labels "a2aconfig=${DESIRED_CONFIG}" \
     --set-secrets "SESSION_SECRET=a2a-ui-session-secret:latest" \

@@ -95,6 +95,10 @@ def main() -> int:
         extra_packages=["./procurement_a2a"],
         identity_type="AGENT_IDENTITY",
         env_vars=env_vars,
+        # Agent Runtime keeps 1 instance running by default, billed while idle.
+        # 0 scales to zero between requests: the first call after a quiet
+        # spell is slower (cold start), and an idle lab costs nothing.
+        min_instances=int(os.environ.get("AGENT_MIN_INSTANCES", "0")),
     )
 
     agent = build_agent()

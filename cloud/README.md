@@ -111,10 +111,12 @@ no longer exists.
 
 ## Cost: what bills while idle, and the reaper
 
+**Rule: nothing we deploy keeps an instance running while idle.** Every Cloud Run service and Agent Runtime deployment scales to zero by default; a warm instance is an explicit, temporary choice for a live demo. The reaper is the second line of defence: it removes the deployments anyway.
+
 | Resource | Idle cost | Reaper |
 |---|---|---|
-| Agent Runtime deployments (Inventory, Procurement, Procurement A2A) | Yes: compute while deployed | **Deleted** |
-| Cloud Run `a2a-inventory-ui` | Yes: `--min-instances 1` keeps one instance up | **Deleted** |
+| Agent Runtime deployments (Inventory, Procurement, Procurement A2A) | None by default now: `min_instances: 0` (Agent Runtime's own default is 1, billed while idle). `AGENT_MIN_INSTANCES=1` for a warm demo | **Deleted** |
+| Cloud Run `a2a-inventory-ui` | None by default now: `--min-instances 0`. Pending approvals are lost when the idle instance stops; `UI_MIN_INSTANCES=1` for a demo | **Deleted** |
 | Cloud Run `a2a-auth-broker` | ~None (scales to zero) | Deleted (redeploy recreates it) |
 | Cloud Run jobs + Cloud Scheduler (evaluation, reaper) | Per run only; nightly eval makes a few model calls | Kept |
 | KMS key, Secret Manager, Artifact Registry images, BigQuery, sinks, metrics, alerts, dashboard | Cents per month | Kept (a redeploy needs the key and secrets) |
