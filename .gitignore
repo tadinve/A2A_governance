@@ -46,3 +46,4 @@ runtime/session_secret
 evidence/metrics.json
 evidence/eval_results.json
 evidence/load_test.json
+evals/agent/**/.adk/

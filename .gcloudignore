@@ -10,3 +10,8 @@ runtime/*.pid
 .env*
 *.pem
 cloud/rollback/
+# Never upload local state or evidence to Cloud Build (runtime/ holds the UI's
+# session secret on a developer machine).
+runtime/
+evidence/
+evals/agent/**/.adk/

@@ -1,0 +1,18 @@
+{
+  "name": "a2a_eval_runs",
+  "description": "Scheduled evaluation runs, one per run, by status (pass, regression, below_gate, error) and injected drill fault. Metric 9 as an operational signal; scores and history are in BigQuery and the GCS history.",
+  "filter": "resource.type=\"cloud_run_job\" AND jsonPayload.message=\"EVAL_RUN\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {"key": "status", "valueType": "STRING"},
+      {"key": "fault", "valueType": "STRING"}
+    ]
+  },
+  "labelExtractors": {
+    "status": "EXTRACT(jsonPayload.eval_run.status)",
+    "fault": "EXTRACT(jsonPayload.eval_run.injected_fault)"
+  }
+}

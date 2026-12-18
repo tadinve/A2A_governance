@@ -186,7 +186,36 @@
           "title": "Where the other metrics live",
           "text": {
             "format": "MARKDOWN",
-            "content": "**M4 tokens per order** and per-agent latency: Cloud Trace (ADK agents export gen_ai spans with `--otel_to_cloud`).\n\n**M9 golden-dataset score**: the scheduled evaluation writes results to BigQuery (Chapter 2).\n\n**Weekly trends**: `cloud/observability/queries/*.sql` over the audit log sink in BigQuery.\n\nEvery audit log line links to its trace: open it in Logs Explorer and choose *View trace*."
+            "content": "**M4 tokens per order** and per-agent latency: Cloud Trace (ADK agents export gen_ai spans with `--otel_to_cloud`).\n\n**M9 evaluation scores**: tile 9 shows each nightly run's status; scores, failing cases and what changed are in BigQuery (`queries/eval_history.sql`) and the history in `gs://PROJECT-a2a-eval-history` (Chapter 2).\n\n**Weekly trends**: `cloud/observability/queries/*.sql` over the audit log sink in BigQuery.\n\nEvery audit log line links to its trace: open it in Logs Explorer and choose *View trace*."
+          }
+        }
+      },
+      {
+        "xPos": 0,
+        "yPos": 15,
+        "width": 12,
+        "height": 4,
+        "widget": {
+          "title": "9. Scheduled evaluation runs by status (M9)",
+          "xyChart": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "filter": "metric.type=\"logging.googleapis.com/user/a2a_eval_runs\" resource.type=\"cloud_run_job\"",
+                    "aggregation": {
+                      "alignmentPeriod": "3600s",
+                      "perSeriesAligner": "ALIGN_DELTA",
+                      "crossSeriesReducer": "REDUCE_SUM",
+                      "groupByFields": [
+                        "metric.label.status"
+                      ]
+                    }
+                  }
+                },
+                "plotType": "STACKED_BAR"
+              }
+            ]
           }
         }
       }

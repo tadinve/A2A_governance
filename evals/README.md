@@ -13,7 +13,7 @@ The stub agent uses the **deployed agent's own instructions and tool description
 
 `thresholds.json` sets the minimum score per suite. The purchasing-decisions gate is **1.0**: every case must pass, because each case is a business rule or a past incident. `run_offline_eval.py` exits non-zero below the gate, which is what CI blocks on.
 
-The trajectory suite's criteria are in `agent/test_config.json`. Tool trajectory must match exactly (1.0); the final response must reach a 0.4 ROUGE overlap with the reference, because wording legitimately varies.
+The trajectory suite's criteria are in `agent/test_config.json`. Tool trajectory must match exactly (1.0); the final response must reach a 0.4 ROUGE overlap with the reference, because wording legitimately varies. Across the suite, `thresholds.json` asks for **0.85** of the cases (6 of 7) to pass, because a model is not deterministic. That gate is a proposal for the Quality owner; any case that passed last time and fails now is still flagged as a regression, whatever the score.
 
 ## Changing the golden dataset (GOV-13)
 
@@ -25,6 +25,38 @@ The golden set is the definition of correct. Whoever can quietly edit it can mak
 4. **Production cases:** an incident or a surprising trace becomes a case with `source: production-trace`. Copy only the decision-relevant fields (stock figures, policy, the request text), never customer names, prices or tokens. Record the trace ID in the rationale so the case can be traced back.
 
 `tests/test_golden_dataset.py` enforces 1–3 and proves the gate can fail. It re-introduces the double-buy incident, an off-by-one in the reorder threshold, and a PO number misread as a SKU, and requires the evaluation to catch each one.
+
+## Scheduled evaluation
+
+A gate at release time only checks what changed in the code. The model, the platform and the data can change without a commit, so the suites also run on a schedule and every run is kept.
+
+| Piece | Where |
+|---|---|
+| The job | `scripts/eval_job.py` (logic in `src/governance_demo/continuous_eval.py`) |
+| Runs in the cloud as | Cloud Run Job `a2a-eval-nightly`, started by Cloud Scheduler at 06:00 Pacific (`cloud/deploy_eval_job.sh`) |
+| History | One JSON line per run in `gs://PROJECT-a2a-eval-history/eval_history.jsonl` (versioned bucket); locally `evidence/eval_history.jsonl` |
+| Signal | One structured log line per run (`message: EVAL_RUN`) → metric `a2a_eval_runs` by status → alert *A2A: scheduled evaluation failed*, dashboard tile 9, BigQuery (`cloud/observability/queries/eval_history.sql`) |
+
+Each run records the **commit, golden-dataset hash and model**, then compares itself with the previous non-drill run:
+
+| Status | Meaning |
+|---|---|
+| `pass` | Every suite at or above its gate, nothing newly failing |
+| `regression` | A case that passed in the previous run fails now (even if the score is still above the gate) |
+| `below_gate` | A suite is under its threshold (for example, a newly added case fails) |
+| `error` | A suite could not run at all; never reported as a score of zero |
+
+A run whose golden dataset changed since the previous run is logged as a WARNING even when it passes: the yardstick moved, so the score change needs a reviewer.
+
+**The drill.** A scheduled evaluation nobody has seen fail proves nothing. `EVAL_INJECT_FAULT` re-introduces a known defect into the evaluation process only (the deployed agents are untouched): `double_buy` (the live incident), `off_by_one` or `po_as_sku`. Locally:
+
+```bash
+uv run python scripts/eval_job.py                                 # baseline: PASS
+EVAL_INJECT_FAULT=double_buy uv run python scripts/eval_job.py    # REGRESSION: RD-004, RD-005, RD-014
+uv run python scripts/eval_job.py                                 # PASS again; the drill is not the baseline
+```
+
+In the cloud, the same three runs are `gcloud run jobs execute a2a-eval-nightly --wait`, with `--update-env-vars EVAL_INJECT_FAULT=double_buy` on the second. The second opens an incident and the third lets it close.
 
 ## Results
 

@@ -34,6 +34,8 @@ DATASET="a2a_audit"
 SINK="a2a-audit-to-bigquery"
 BROKER_SA="a2a-auth-broker@${PROJECT_ID}.iam.gserviceaccount.com"
 SINK_FILTER='resource.type="cloud_run_revision" AND jsonPayload.audit.event:*'
+EVAL_SINK="a2a-eval-to-bigquery"
+EVAL_SINK_FILTER='resource.type="cloud_run_job" AND jsonPayload.message="EVAL_RUN"'
 API="https://monitoring.googleapis.com/v3/projects/${PROJECT_ID}"
 
 step() { echo; echo "=== $* ==="; }
@@ -123,14 +125,24 @@ else
   run gcloud logging sinks create "$SINK" "bigquery.googleapis.com/projects/${PROJECT_ID}/datasets/${DATASET}" \
     --log-filter "$SINK_FILTER" --use-partitioned-tables --project "$PROJECT_ID"
 fi
-if $APPLY; then
-  WRITER="$(gcloud logging sinks describe "$SINK" --project "$PROJECT_ID" --format='value(writerIdentity)')"
-  echo "  granting $WRITER BigQuery Data Editor on $DATASET"
-  bq --project_id "$PROJECT_ID" add-iam-policy-binding \
-    --member="$WRITER" --role="roles/bigquery.dataEditor" "${PROJECT_ID}:${DATASET}" >/dev/null
+# Scheduled evaluation runs (cloud/deploy_eval_job.sh) go to the same dataset,
+# so score trends sit beside the audit trends.
+if $APPLY && gcloud logging sinks describe "$EVAL_SINK" --project "$PROJECT_ID" >/dev/null 2>&1; then
+  echo "  sink $EVAL_SINK exists"
 else
-  echo "  would grant the sink's writer identity roles/bigquery.dataEditor on $DATASET"
+  run gcloud logging sinks create "$EVAL_SINK" "bigquery.googleapis.com/projects/${PROJECT_ID}/datasets/${DATASET}" \
+    --log-filter "$EVAL_SINK_FILTER" --use-partitioned-tables --project "$PROJECT_ID"
 fi
+for sink in "$SINK" "$EVAL_SINK"; do
+  if $APPLY; then
+    WRITER="$(gcloud logging sinks describe "$sink" --project "$PROJECT_ID" --format='value(writerIdentity)')"
+    echo "  granting $WRITER BigQuery Data Editor on $DATASET"
+    bq --project_id "$PROJECT_ID" add-iam-policy-binding \
+      --member="$WRITER" --role="roles/bigquery.dataEditor" "${PROJECT_ID}:${DATASET}" >/dev/null
+  else
+    echo "  would grant $sink's writer identity roles/bigquery.dataEditor on $DATASET"
+  fi
+done
 
 step "Done"
 echo "Dashboard: https://console.cloud.google.com/monitoring/dashboards?project=${PROJECT_ID}"
