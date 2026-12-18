@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 
+from .http_clients import shared_async_client
 from .audit import record
 from .security import bearer_token, decode_token, public_claims
 from .settings import GATEWAY_URL, IDP_URL
 from .telemetry import instrument_fastapi
 
+
+
+def operation_id(subject: str, sku: str, quantity: int) -> str:
+    """Same derivation as cloud/*/governance.py operation_id: one business request, one key."""
+    return hashlib.sha256(f"{subject}|{sku.upper()}|{int(quantity)}".encode()).hexdigest()[:12]
 
 app = FastAPI(title="Procurement Agent", version="2.0")
 instrument_fastapi(app, "procurement-agent")
@@ -66,7 +73,13 @@ async def a2a(payload: dict, authorization: str | None = Header(None), x_gateway
     if action == "create_po" and "purchase.request" in str(claims.get("scope", "")).split():
         tool = "create_purchase_order_draft"
         semantic_scope = "purchaseorder.create"
-        arguments = {"item_id": metadata["item_id"], "quantity": metadata["quantity"], "rate": metadata["rate"], "vendor_id": metadata["vendor_id"], "reference_number": f"AGENT-{metadata['request_id'][:8]}", "idempotency_key": metadata["request_id"]}
+        # The idempotency key is derived from the business request -- which human
+        # (from the verified token, not agent-supplied metadata), which SKU, how
+        # many -- never from the per-attempt request id. A per-attempt id made
+        # every retried or double-submitted /ask a second purchase order; the
+        # cloud agents already derive it this way (governance.operation_id).
+        operation = operation_id(str(claims.get("sub", "")), str(metadata.get("sku", metadata["item_id"])), int(metadata["quantity"]))
+        arguments = {"item_id": metadata["item_id"], "quantity": metadata["quantity"], "rate": metadata["rate"], "vendor_id": metadata["vendor_id"], "reference_number": f"A2A-{operation}", "idempotency_key": operation}
     elif action == "get_status" and "purchase.status" in str(claims.get("scope", "")).split():
         tool = "get_purchase_order_status"
         semantic_scope = "purchaseorder.read"
@@ -78,7 +91,7 @@ async def a2a(payload: dict, authorization: str | None = Header(None), x_gateway
         span.set_attribute("agent.id", AGENT_ID)
         span.set_attribute("agent.caller", "inventory-agent")
         record(AGENT_ID, "A2A_REQUEST_ACCEPTED", action=action, user=claims["sub"], actor_chain=claims.get("act"))
-        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        async with shared_async_client() as client:
             mcp_token = await _exchange(client, delegated_token, "zoho-procurement-mcp", semantic_scope)
             rpc = {"jsonrpc": "2.0", "id": payload.get("id"), "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
             response = await client.post(f"{GATEWAY_URL}/route/zoho-procurement-mcp", json=rpc, headers={"Authorization": f"Bearer {mcp_token['access_token']}"})

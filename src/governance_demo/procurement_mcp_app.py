@@ -4,6 +4,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 
+from .http_clients import shared_async_client
 from .audit import record
 from . import killswitch
 from .security import bearer_token, current_actor, decode_token, scopes
@@ -63,7 +64,7 @@ async def mcp(payload: dict, authorization: str | None = Header(None), x_gateway
         except killswitch.WritesPaused as paused:
             raise HTTPException(503, str(paused)) from None
 
-    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+    async with shared_async_client() as client:
         zoho_token = await _zoho_token(client)
         headers = {"Authorization": f"Bearer {zoho_token}"}
         if tool == "create_purchase_order_draft":

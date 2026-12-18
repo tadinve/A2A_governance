@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import jwt
 
+from .http_clients import sync_client
 from .settings import AUTH_BROKER_URL, BROKER_CLIENT_ID, BROKER_CLIENT_SECRET, ISSUER
 
 
@@ -19,7 +20,7 @@ _verification_key: dict[str, Any] = {}
 
 def _fetch_verification_key(force_refresh: bool = False) -> bytes:
     if force_refresh or "pem" not in _verification_key:
-        response = httpx.get(f"{AUTH_BROKER_URL}/jwks", timeout=10)
+        response = sync_client().get(f"{AUTH_BROKER_URL}/jwks", timeout=10)
         response.raise_for_status()
         published = response.json()
         _verification_key["pem"] = published["public_key_pem"].encode()
@@ -62,7 +63,7 @@ def request_token(
                         ("actor_token", actor_token)):
         if value is not None:
             payload[name] = value
-    response = httpx.post(
+    response = sync_client().post(
         f"{AUTH_BROKER_URL}/sign",
         json=payload,
         headers={"Authorization": f"Basic {credentials}"},

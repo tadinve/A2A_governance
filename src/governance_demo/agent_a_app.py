@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 from pydantic import BaseModel
 
+from .http_clients import shared_async_client
 from .audit import record
 from .security import bearer_token, decode_token, public_claims
 from .settings import GATEWAY_URL, IDP_URL, REGISTRY_URL
@@ -88,7 +89,7 @@ async def ask(payload: AskRequest, authorization: str | None = Header(None)) -> 
         span.set_attribute("agent.id", AGENT_ID)
         span.set_attribute("enduser.id", user_claims["sub"])
         record(AGENT_ID, "USER_REQUEST_ACCEPTED", request_id=request_id, user=user_claims["sub"], sku=sku)
-        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        async with shared_async_client() as client:
             registry_token = await _agent_token(client, "registry", "registry.read")
             registry_response = await client.get(f"{REGISTRY_URL}/registry", headers={"Authorization": f"Bearer {registry_token}"})
             registry_response.raise_for_status()
@@ -135,7 +136,7 @@ async def order_status(po_id: str, authorization: str | None = Header(None)) -> 
         decode_token(user_token, audience=AGENT_ID)
     except Exception as exc:
         raise HTTPException(401, "User authentication failed") from exc
-    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+    async with shared_async_client() as client:
         delegated = await _exchange(client, user_token, "procurement-agent", "purchase.status")
         message = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "message/send", "params": {"message": {"messageId": f"msg-{uuid.uuid4()}", "role": "user", "parts": [{"kind": "text", "text": f"Get status for {po_id}"}], "metadata": {"action": "get_status", "purchaseorder_id": po_id}}}}
         result = await _route(client, "procurement-agent", delegated["access_token"], message)

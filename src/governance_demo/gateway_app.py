@@ -6,6 +6,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from opentelemetry import trace
 
+from .http_clients import shared_async_client
 from .audit import record
 from .security import bearer_token, current_actor, decode_token, scopes
 from .settings import load_json
@@ -82,7 +83,7 @@ async def route(target: str, request: Request, authorization: str | None = Heade
             target=target,
             scope=policy["required_scope"],
         )
-        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        async with shared_async_client() as client:
             response = await client.post(
                 target_data["endpoint"],
                 json=body,

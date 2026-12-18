@@ -139,11 +139,10 @@ def test_the_procurement_mcp_refuses_to_create_while_paused_without_calling_zoho
     monkeypatch.setattr(procurement_mcp_app, "current_actor", lambda claims: "procurement-agent")
     monkeypatch.setattr(procurement_mcp_app, "scopes", lambda claims: {"purchaseorder.create"})
 
-    class NoNetwork:
-        def __init__(self, *a, **k):
-            raise AssertionError("Zoho was contacted while writes were paused")
+    def no_network(*_a, **_k):
+        raise AssertionError("Zoho was contacted while writes were paused")
 
-    monkeypatch.setattr(procurement_mcp_app.httpx, "AsyncClient", NoNetwork)
+    monkeypatch.setattr(procurement_mcp_app, "shared_async_client", no_network)
     killswitch.pause("operator@example.com", "incident")
     response = TestClient(procurement_mcp_app.app).post(
         "/mcp", headers={"Authorization": "Bearer x", "X-Gateway-Verified": "true"},
