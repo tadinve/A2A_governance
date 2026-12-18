@@ -108,3 +108,15 @@ no longer exists.
 - [Agent Gateway overview](https://docs.cloud.google.com/gemini-enterprise-agent-platform/govern/gateways/agent-gateway-overview)
 - [Route Agent Runtime traffic through Agent Gateway](https://docs.cloud.google.com/gemini-enterprise-agent-platform/scale/runtime/agent-gateway-runtime-deploy)
 - [Agent Gateway egress codelab](https://codelabs.developers.google.com/agw-cuj-arun-egress-gmcp)
+
+## Cost: what bills while idle, and the reaper
+
+| Resource | Idle cost | Reaper |
+|---|---|---|
+| Agent Runtime deployments (Inventory, Procurement, Procurement A2A) | Yes: compute while deployed | **Deleted** |
+| Cloud Run `a2a-inventory-ui` | Yes: `--min-instances 1` keeps one instance up | **Deleted** |
+| Cloud Run `a2a-auth-broker` | ~None (scales to zero) | Deleted (redeploy recreates it) |
+| Cloud Run jobs + Cloud Scheduler (evaluation, reaper) | Per run only; nightly eval makes a few model calls | Kept |
+| KMS key, Secret Manager, Artifact Registry images, BigQuery, sinks, metrics, alerts, dashboard | Cents per month | Kept (a redeploy needs the key and secrets) |
+
+`cloud/deploy_reaper.sh --apply` deploys Cloud Run Job `a2a-reaper`, run by Cloud Scheduler at the top of every even hour (Pacific). It deletes only what this repo deploys (agents by display name, services named `a2a-*`), skips anything changed in the last 30 minutes, and leaves the lab's own infrastructure alone. Redeploy with `bash deploy_to_gcp.sh`; it recreates whatever is missing. For a long session: `gcloud scheduler jobs pause a2a-reaper --location us-central1` (then `resume`).
