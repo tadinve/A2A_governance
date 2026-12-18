@@ -1,0 +1,33 @@
+{
+  "displayName": "A2A: spike in refused requests",
+  "severity": "WARNING",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "More than 20 requests refused (HTTP 401/403) in 5 minutes. Usually a misconfiguration after a deploy (expired key, wrong audience); otherwise probing.\n\n**Investigate:** dashboard tile *Refused requests by component*; Logs Explorer `jsonPayload.audit.event=\"REQUEST_DENIED\"` grouped by `jsonPayload.audit.route`.\n\n**Threshold:** provisional (20/5 min); the AgentOps owner sets it from observed baseline.\n\n**Owner:** AgentOps, with Security."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Refused requests > 20 in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/a2a_request_denied\" AND resource.type=\"cloud_run_revision\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 20,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}

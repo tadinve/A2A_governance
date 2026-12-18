@@ -1,0 +1,20 @@
+{
+  "name": "a2a_request_denied",
+  "description": "Refused requests (HTTP 401/403), one per refusal, by component, status and route template. Metric 7: policy denials.",
+  "filter": "resource.type=\"cloud_run_revision\" AND jsonPayload.audit.event=\"REQUEST_DENIED\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {"key": "component", "valueType": "STRING"},
+      {"key": "status", "valueType": "STRING"},
+      {"key": "route", "valueType": "STRING"}
+    ]
+  },
+  "labelExtractors": {
+    "component": "EXTRACT(jsonPayload.audit.component)",
+    "status": "EXTRACT(jsonPayload.audit.status)",
+    "route": "EXTRACT(jsonPayload.audit.route)"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "displayName": "A2A: signing key used by someone other than the Auth Broker (GOV-08)",
+  "severity": "CRITICAL",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A Cloud KMS sign call came from a principal other than the Auth Broker. Only the broker may mint delegation tokens. Treat as a security incident: check the principal, revoke its signerVerifier binding, rotate the key version.\n\nRequires Data Access audit logs for Cloud KMS (off by default); without them this alert can never fire.\n\n**Owner:** Security."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Any non-broker KMS sign in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/a2a_kms_sign_by_other\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  }
+}

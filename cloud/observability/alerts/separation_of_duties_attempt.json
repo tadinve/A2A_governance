@@ -1,0 +1,33 @@
+{
+  "displayName": "A2A: requester tried to decide their own purchase order (GOV-11)",
+  "severity": "WARNING",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A user tried to approve or reject a purchase order they requested. The control refused it; this alert exists because a repeated attempt is a conduct or compromised-account question for the procurement owner.\n\n**Investigate:** Logs Explorer `jsonPayload.audit.event=\"SEPARATION_OF_DUTIES_DENIED\"`; open the trace from the log entry.\n\n**Owner:** Procurement."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Any separation-of-duties refusal in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/a2a_audit_events\" AND resource.type=\"cloud_run_revision\" AND metric.label.event=\"SEPARATION_OF_DUTIES_DENIED\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}

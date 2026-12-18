@@ -1,0 +1,18 @@
+{
+  "name": "a2a_audit_events",
+  "description": "Every audit event from the Cloud Run services (purchasing UI, Auth Broker), by event and component. One counter covers completion, approvals, refusals and duplicates prevented: filter on the event label.",
+  "filter": "resource.type=\"cloud_run_revision\" AND jsonPayload.audit.event:*",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {"key": "event", "valueType": "STRING", "description": "Audit event name, e.g. APPROVED, REQUEST_DENIED"},
+      {"key": "component", "valueType": "STRING", "description": "Service that recorded it"}
+    ]
+  },
+  "labelExtractors": {
+    "event": "EXTRACT(jsonPayload.audit.event)",
+    "component": "EXTRACT(jsonPayload.audit.component)"
+  }
+}

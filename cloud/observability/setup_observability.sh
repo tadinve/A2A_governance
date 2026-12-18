@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Observe, in the cloud: log-based metrics, a dashboard, alert policies, and a
+# BigQuery sink for long-term trends. Safe to re-run: existing objects are
+# updated (metrics) or left alone (dashboard, alerts) unless --replace is given.
+#
+#   bash cloud/observability/setup_observability.sh                 # print the plan only
+#   bash cloud/observability/setup_observability.sh --apply         # do it
+#   bash cloud/observability/setup_observability.sh --apply --email you@example.com
+#   bash cloud/observability/setup_observability.sh --apply --replace
+#
+# Reads GOOGLE_CLOUD_PROJECT (source init.sh). Needs roles: Logging Admin,
+# Monitoring Editor, BigQuery Admin on the project.
+#
+# What it cannot do for you: Data Access audit logs for Cloud KMS (needed by
+# the a2a_kms_sign_by_other metric and its alert) are off by default and are
+# enabled in IAM & Admin > Audit Logs > Cloud Key Management Service > Data Read.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-}"
+APPLY=false; REPLACE=false; EMAIL=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --apply) APPLY=true; shift ;;
+    --replace) REPLACE=true; shift ;;
+    --email) EMAIL="${2:?--email needs an address}"; shift 2 ;;
+    --project) PROJECT_ID="${2:?--project needs a value}"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[[ -n "$PROJECT_ID" ]] || { echo "Set GOOGLE_CLOUD_PROJECT (source init.sh) or pass --project." >&2; exit 2; }
+
+DATASET="a2a_audit"
+SINK="a2a-audit-to-bigquery"
+BROKER_SA="a2a-auth-broker@${PROJECT_ID}.iam.gserviceaccount.com"
+SINK_FILTER='resource.type="cloud_run_revision" AND jsonPayload.audit.event:*'
+API="https://monitoring.googleapis.com/v3/projects/${PROJECT_ID}"
+
+step() { echo; echo "=== $* ==="; }
+run() { if $APPLY; then "$@"; else printf '  would run:'; printf ' %q' "$@"; echo; fi; }
+
+step "Target: project $PROJECT_ID ($($APPLY && echo apply || echo 'plan only; pass --apply'))"
+
+step "1. Log-based metrics"
+for f in "$HERE"/metrics/*.json; do
+  name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$f")"
+  # The KMS metric names the broker's service account, which differs per project.
+  cfg="$(mktemp)"; sed "s/__BROKER_SA__/${BROKER_SA}/g" "$f" > "$cfg"
+  if $APPLY && gcloud logging metrics describe "$name" --project "$PROJECT_ID" >/dev/null 2>&1; then
+    run gcloud logging metrics update "$name" --config-from-file "$cfg" --project "$PROJECT_ID" --quiet
+  else
+    run gcloud logging metrics create "$name" --config-from-file "$cfg" --project "$PROJECT_ID" --quiet
+  fi
+  $APPLY && rm -f "$cfg"
+done
+
+step "2. Notification channel"
+CHANNEL=""
+if [[ -n "$EMAIL" ]]; then
+  if $APPLY; then
+    TOKEN="$(gcloud auth print-access-token)"
+    CHANNEL="$(curl -fsS -X POST "${API}/notificationChannels" \
+      -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+      -d "{\"type\":\"email\",\"displayName\":\"A2A on-call (${EMAIL})\",\"labels\":{\"email_address\":\"${EMAIL}\"}}" \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+    echo "  created $CHANNEL"
+  else
+    echo "  would create an email channel for $EMAIL"
+  fi
+else
+  echo "  none (pass --email to be notified; alerts still open incidents in the console)"
+fi
+
+step "3. Alert policies"
+existing_alerts=""
+if $APPLY; then
+  TOKEN="$(gcloud auth print-access-token)"
+  existing_alerts="$(curl -fsS "${API}/alertPolicies?pageSize=200" -H "Authorization: Bearer ${TOKEN}" \
+    | python3 -c 'import json,sys; [print(p["displayName"]+"\t"+p["name"]) for p in json.load(sys.stdin).get("alertPolicies",[])]')"
+fi
+for f in "$HERE"/alerts/*.json; do
+  display="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["displayName"])' "$f")"
+  current="$(printf '%s\n' "$existing_alerts" | awk -F'\t' -v d="$display" '$1==d {print $2}')"
+  if [[ -n "$current" && "$REPLACE" != true ]]; then
+    echo "  exists, kept: $display"; continue
+  fi
+  if ! $APPLY; then echo "  would create: $display"; continue; fi
+  [[ -n "$current" ]] && curl -fsS -X DELETE "https://monitoring.googleapis.com/v3/${current}" \
+    -H "Authorization: Bearer ${TOKEN}" >/dev/null
+  body="$(python3 -c 'import json,sys
+p = json.load(open(sys.argv[1]))
+if sys.argv[2]: p["notificationChannels"] = [sys.argv[2]]
+print(json.dumps(p))' "$f" "$CHANNEL")"
+  curl -fsS -X POST "${API}/alertPolicies" -H "Authorization: Bearer ${TOKEN}" \
+    -H "Content-Type: application/json" -d "$body" >/dev/null
+  echo "  created: $display"
+done
+
+step "4. Dashboard"
+DASH_NAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["displayName"])' "$HERE/dashboard.json")"
+existing_dash=""
+if $APPLY; then
+  existing_dash="$(gcloud monitoring dashboards list --project "$PROJECT_ID" \
+    --filter="displayName=\"${DASH_NAME}\"" --format='value(name)' 2>/dev/null | head -1)"
+fi
+if [[ -n "$existing_dash" && "$REPLACE" != true ]]; then
+  echo "  exists, kept: $DASH_NAME"
+else
+  [[ -n "$existing_dash" ]] && run gcloud monitoring dashboards delete "$existing_dash" --project "$PROJECT_ID" --quiet
+  run gcloud monitoring dashboards create --config-from-file "$HERE/dashboard.json" --project "$PROJECT_ID"
+fi
+
+step "5. BigQuery sink for trends"
+if $APPLY && bq --project_id "$PROJECT_ID" show "$DATASET" >/dev/null 2>&1; then
+  echo "  dataset $DATASET exists"
+else
+  run bq --project_id "$PROJECT_ID" mk --dataset --default_table_expiration 7776000 \
+    --description "A2A audit log, 90-day retention (GOV-12 owner decision pending)" "${PROJECT_ID}:${DATASET}"
+fi
+if $APPLY && gcloud logging sinks describe "$SINK" --project "$PROJECT_ID" >/dev/null 2>&1; then
+  echo "  sink $SINK exists"
+else
+  run gcloud logging sinks create "$SINK" "bigquery.googleapis.com/projects/${PROJECT_ID}/datasets/${DATASET}" \
+    --log-filter "$SINK_FILTER" --use-partitioned-tables --project "$PROJECT_ID"
+fi
+if $APPLY; then
+  WRITER="$(gcloud logging sinks describe "$SINK" --project "$PROJECT_ID" --format='value(writerIdentity)')"
+  echo "  granting $WRITER BigQuery Data Editor on $DATASET"
+  bq --project_id "$PROJECT_ID" add-iam-policy-binding \
+    --member="$WRITER" --role="roles/bigquery.dataEditor" "${PROJECT_ID}:${DATASET}" >/dev/null
+else
+  echo "  would grant the sink's writer identity roles/bigquery.dataEditor on $DATASET"
+fi
+
+step "Done"
+echo "Dashboard: https://console.cloud.google.com/monitoring/dashboards?project=${PROJECT_ID}"
+echo "Trend queries: cloud/observability/queries/ (replace PROJECT)."

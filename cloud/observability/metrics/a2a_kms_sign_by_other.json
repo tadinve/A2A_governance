@@ -1,0 +1,12 @@
+{
+  "name": "a2a_kms_sign_by_other",
+  "description": "GOV-08: a Cloud KMS sign call by any principal other than the Auth Broker. Requires Data Access audit logs (DATA_READ) for cloudkms.googleapis.com, which are off by default. __BROKER_SA__ is replaced by setup_observability.sh.",
+  "filter": "protoPayload.serviceName=\"cloudkms.googleapis.com\" AND protoPayload.methodName:\"AsymmetricSign\" AND protoPayload.authenticationInfo.principalEmail!=\"__BROKER_SA__\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [{"key": "principal", "valueType": "STRING"}]
+  },
+  "labelExtractors": {"principal": "EXTRACT(protoPayload.authenticationInfo.principalEmail)"}
+}
