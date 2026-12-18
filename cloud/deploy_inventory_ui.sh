@@ -13,8 +13,9 @@
 #     impossible rather than unlikely;
 #   * that state does NOT survive a new revision. Redeploying starts an empty
 #     database. Acceptable for a demonstration, not for anything real -- see
-#     SECURITY_NOTES.md. Moving to Cloud SQL is the fix, and store.py is the
-#     only module that would change.
+#     SECURITY_NOTES.md. Moving to Firestore is the fix (design rule: no state
+#     inside Cloud Run; Firestore has no idle compute charge, Cloud SQL does),
+#     and store.py is the only module that would change.
 set -euo pipefail
 
 PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?set GOOGLE_CLOUD_PROJECT}"

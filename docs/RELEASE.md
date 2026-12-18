@@ -66,7 +66,7 @@ Every pause, resume and refused write is audited, and the *writes paused* alert 
 
 - **No branch protection; work is directly on `main`.** CI runs on every push, but a failing run does not block it. The gate is advisory until a pull-request flow and branch protection are turned on.
 - **Agent Engine has no traffic splitting,** so there's no canary for the agents. A canary would mean deploying a second engine and routing a share of A2A calls to it (Chapter 6).
-- **UI state is instance-local SQLite.** Rollback and scale-out both need it moved to Cloud SQL or Firestore.
+- **UI state is instance-local SQLite.** Rollback, scale-out and scale-to-zero all lose it. The fix is Firestore (design rule: no state inside Cloud Run; Firestore bills per operation and storage, with no idle compute). Cloud SQL is ruled out: it bills for its instance while idle.
 
 ## 7. Owner decisions (2026-12-18)
 
