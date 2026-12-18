@@ -61,6 +61,17 @@ CHANNEL=""
 if [[ -n "$EMAIL" ]]; then
   if $APPLY; then
     TOKEN="$(gcloud auth print-access-token)"
+    # Re-runs reuse the channel for this address instead of adding another.
+    CHANNEL="$(curl -fsS "${API}/notificationChannels?filter=type%3D%22email%22" -H "Authorization: Bearer ${TOKEN}" \
+      | python3 -c 'import json,sys
+email = sys.argv[1]
+for c in json.load(sys.stdin).get("notificationChannels", []):
+    if c.get("labels", {}).get("email_address") == email:
+        print(c["name"]); break' "$EMAIL")"
+  fi
+  if $APPLY && [[ -n "$CHANNEL" ]]; then
+    echo "  exists, reused: $CHANNEL"
+  elif $APPLY; then
     CHANNEL="$(curl -fsS -X POST "${API}/notificationChannels" \
       -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
       -d "{\"type\":\"email\",\"displayName\":\"A2A on-call (${EMAIL})\",\"labels\":{\"email_address\":\"${EMAIL}\"}}" \
@@ -145,14 +156,33 @@ else
   run gcloud logging sinks create "$EVAL_SINK" "bigquery.googleapis.com/projects/${PROJECT_ID}/datasets/${DATASET}" \
     --log-filter "$EVAL_SINK_FILTER" --use-partitioned-tables --project "$PROJECT_ID"
 fi
+# Dataset-level grant through the dataset's access list (bq show -> edit ->
+# bq update --source). Not `bq add-iam-policy-binding`: it supports only tables
+# and views, and on a dataset it failed and stopped this script in the lab.
 for sink in "$SINK" "$EVAL_SINK"; do
   if $APPLY; then
     WRITER="$(gcloud logging sinks describe "$sink" --project "$PROJECT_ID" --format='value(writerIdentity)')"
-    echo "  granting $WRITER BigQuery Data Editor on $DATASET"
-    bq --project_id "$PROJECT_ID" add-iam-policy-binding \
-      --member="$WRITER" --role="roles/bigquery.dataEditor" "${PROJECT_ID}:${DATASET}" >/dev/null
+    echo "  granting ${WRITER#serviceAccount:} WRITER on $DATASET"
+    acl="$(mktemp)"
+    bq --project_id "$PROJECT_ID" show --format=prettyjson "${PROJECT_ID}:${DATASET}" > "$acl"
+    if python3 - "$acl" "${WRITER#serviceAccount:}" <<'PY'
+import json, sys
+path, email = sys.argv[1], sys.argv[2]
+dataset = json.load(open(path))
+access = dataset.setdefault("access", [])
+if any(a.get("userByEmail") == email and a.get("role") in ("WRITER", "roles/bigquery.dataEditor") for a in access):
+    sys.exit(1)                      # already granted: nothing to update
+access.append({"role": "WRITER", "userByEmail": email})
+json.dump(dataset, open(path, "w"))
+PY
+    then
+      bq --project_id "$PROJECT_ID" update --source "$acl" "${PROJECT_ID}:${DATASET}" >/dev/null
+    else
+      echo "    already granted"
+    fi
+    rm -f "$acl"
   else
-    echo "  would grant $sink's writer identity roles/bigquery.dataEditor on $DATASET"
+    echo "  would grant $sink's writer identity WRITER on $DATASET (dataset access list)"
   fi
 done
 
