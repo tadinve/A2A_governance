@@ -43,16 +43,16 @@ step "Target"
 info "project: $PROJECT_ID"
 info "region:  $REGION"
 
-step "Preparing cloud/.venv"
-if [[ ! -x "$CLOUD_ROOT/.venv/bin/adk" ]]; then
-  python3 -m venv "$CLOUD_ROOT/.venv"
-  "$CLOUD_ROOT/.venv/bin/python" -m pip install --upgrade pip --quiet
-  "$CLOUD_ROOT/.venv/bin/python" -m pip install -r "$CLOUD_ROOT/requirements.txt" --quiet
-  info "created and installed"
+# Deploy tooling lives in a uv environment under ~/venv, never cloud/.venv.
+CLOUD_ENV="$HOME/venv/a2agov-cloud"
+step "Preparing $CLOUD_ENV"
+if [[ ! -x "$CLOUD_ENV/bin/adk" ]]; then
+  UV_PROJECT_ENVIRONMENT="$CLOUD_ENV" uv sync --project "$CLOUD_ROOT" --frozen --quiet
+  info "created and installed from cloud/uv.lock"
 else
-  info "already present ($("$CLOUD_ROOT/.venv/bin/adk" --version 2>/dev/null))"
+  info "already present ($("$CLOUD_ENV/bin/adk" --version 2>/dev/null))"
 fi
-ADK="$CLOUD_ROOT/.venv/bin/adk"
+ADK="$CLOUD_ENV/bin/adk"
 
 # Prompt and response text in the trace spans. `adk deploy --otel_to_cloud`
 # defaults this to false when the .env leaves it unset; on here so a trace
@@ -145,7 +145,7 @@ fi
 
 PROCUREMENT="$(engines_json | python3 "$CLOUD_ROOT/find_engine.py" "Procurement Agent (A2A)")"
 if [[ -z "$PROCUREMENT" ]]; then
-  warn "no A2A Procurement Agent found. Run: .venv/bin/python cloud/deploy_a2a.py"
+  warn "no A2A Procurement Agent found. Run: ~/venv/a2agov-cloud/bin/python cloud/deploy_a2a.py"
 else
   info "procurement resource: $PROCUREMENT"
 fi
@@ -192,7 +192,7 @@ cat <<'NEXT'
       "Now approve it."                           -> refused, no such tool
 
     The A2A Procurement Agent is deployed separately:
-      .venv/bin/python cloud/deploy_a2a.py
+      ~/venv/a2agov-cloud/bin/python cloud/deploy_a2a.py
 
     Real A2A calls are verified working against it. See
     cloud/DEPLOYED_AGENTS.md for the current, measured status of the

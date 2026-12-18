@@ -3,13 +3,14 @@ set -euo pipefail
 
 DEMO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DEMO_ROOT"
+PY="$HOME/venv/a2agov/bin/python"   # uv env outside the project; see init.sh
 
-if [[ ! -x .venv/bin/python ]]; then
-  echo "Missing .venv. Run: bash scripts/setup.sh" >&2
+if [[ ! -x "$PY" ]]; then
+  echo "Missing $PY. Run: bash scripts/setup.sh" >&2
   exit 1
 fi
 
-.venv/bin/python scripts/init_demo.py --reset-evidence
+"$PY" scripts/init_demo.py --reset-evidence
 export PYTHONPATH="$DEMO_ROOT/src"
 # Spans go to evidence/*.spans.jsonl by default so the demo stays offline.
 # Set TRACE_EXPORTER=gcp (with ADC and GOOGLE_CLOUD_PROJECT) to also send them
@@ -34,7 +35,7 @@ for spec in "${services[@]}"; do
     echo "$name is already running"
     continue
   fi
-  .venv/bin/python -m uvicorn "governance_demo.$module:app" \
+  "$PY" -m uvicorn "governance_demo.$module:app" \
     --host 127.0.0.1 --port "$port" >"runtime/$name.log" 2>&1 &
   echo $! >"runtime/$name.pid"
 done

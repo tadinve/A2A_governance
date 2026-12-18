@@ -9,15 +9,17 @@ This self-contained classroom demo shows a realistic procurement workflow:
 5. a human reviews and approves the exact draft in a simulated Zoho UI;
 6. Inventory Agent obtains final status through Procurement Agent.
 
-The package needs only Python 3.11+, Bash, and `curl`. It uses signed RS256 JWTs, RFC 8693-style token exchange, audience and scope checks, A2A-style JSON-RPC, MCP-style `tools/call`, Zoho-style OAuth refresh-token exchange, human session authentication, tamper-evident approval, idempotency, audit events, and OpenTelemetry spans. No cloud account, LLM, or external SaaS account is required.
+The package needs Python 3.13, [uv](https://docs.astral.sh/uv/), Bash, and `curl`. Environments live under `~/venv` (`a2agov` for the demo, `a2agov-cloud` for deploy tooling), never as `.venv` in the repo; `source init.sh` in each terminal. It uses signed RS256 JWTs, RFC 8693-style token exchange, audience and scope checks, A2A-style JSON-RPC, MCP-style `tools/call`, Zoho-style OAuth refresh-token exchange, human session authentication, tamper-evident approval, idempotency, audit events, and OpenTelemetry spans. No cloud account, LLM, or external SaaS account is required.
 
 ## Five-minute demo
 
 ```bash
 git clone git@github.com:tadinve/A2A_governance.git
 cd A2A_governance
-bash scripts/setup.sh
-bash scripts/verify.sh
+bash scripts/setup.sh      # uv sync into ~/venv/a2agov
+source init.sh             # each new terminal
+uv run pytest -q           # tests only
+bash scripts/verify.sh     # tests + full local demo + evidence checks
 ```
 
 Or run each stage:
@@ -71,8 +73,7 @@ One command rebuilds the whole thing in a bare project, which is what makes it
 usable in an ephemeral lab:
 
 ```bash
-python3 -m venv cloud/.venv
-cloud/.venv/bin/pip install -r cloud/requirements.txt
+UV_PROJECT_ENVIRONMENT="$HOME/venv/a2agov-cloud" uv sync --project cloud
 
 bash deploy_to_gcp.sh YOUR_PROJECT_ID
 bash deploy_to_gcp.sh YOUR_PROJECT_ID --skip-ui --skip-seed   # agents only
@@ -90,7 +91,7 @@ fails partway still leaves something useful, and a later session picks the same
 project back up with:
 
 ```bash
-source activate.sh   # loads .env and activates cloud/.venv -- must be sourced
+source activate.sh   # loads .env and activates ~/venv/a2agov-cloud -- must be sourced
 ```
 
 Then check that the governance still holds:

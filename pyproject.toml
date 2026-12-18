@@ -1,0 +1,34 @@
+# Local demo, tests and evidence tools. Environment: ~/venv/a2agov (see init.sh).
+# The deploy tooling is a separate uv project in cloud/ (~/venv/a2agov-cloud):
+# google-adk 2.6 needs opentelemetry >=1.39, and this baseline pins 1.36.
+# requirements.txt is kept: it documents the same pins for pip users.
+[project]
+name = "a2a-governance"
+version = "0.1.0"
+description = "Governed A2A purchasing workflow: inventory agent, procurement agent, MCP, human approval"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.116.1",
+    "httpx==0.28.1",
+    "uvicorn==0.35.0",
+    "PyJWT[crypto]==2.10.1",
+    "cryptography==45.0.6",
+    "python-multipart==0.0.20",
+    "opentelemetry-api==1.36.0",
+    "opentelemetry-sdk==1.36.0",
+    "opentelemetry-instrumentation-fastapi==0.57b0",
+    "opentelemetry-instrumentation-httpx==0.57b0",
+    "opentelemetry-instrumentation-requests==0.57b0",
+    "opentelemetry-instrumentation-threading==0.57b0",
+    "opentelemetry-exporter-gcp-trace==1.9.0",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.1"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

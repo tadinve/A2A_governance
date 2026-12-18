@@ -47,12 +47,13 @@ else
   echo "no .env yet -- run 'bash deploy_to_gcp.sh PROJECT_ID' first to generate one" >&2
 fi
 
-if [ -f "$_ACTIVATE_DIR/cloud/.venv/bin/activate" ]; then
+# Deploy tooling lives in a uv environment under ~/venv, never cloud/.venv.
+if [ -f "$HOME/venv/a2agov-cloud/bin/activate" ]; then
   # shellcheck disable=SC1091
-  source "$_ACTIVATE_DIR/cloud/.venv/bin/activate"
-  echo "activated cloud/.venv"
+  source "$HOME/venv/a2agov-cloud/bin/activate"
+  echo "activated ~/venv/a2agov-cloud"
 else
-  echo "no cloud/.venv -- create it: python3 -m venv cloud/.venv && cloud/.venv/bin/pip install -r cloud/requirements.txt" >&2
+  echo "no ~/venv/a2agov-cloud -- create it: UV_PROJECT_ENVIRONMENT=\"\$HOME/venv/a2agov-cloud\" uv sync --project cloud" >&2
 fi
 
 unset _ACTIVATE_DIR

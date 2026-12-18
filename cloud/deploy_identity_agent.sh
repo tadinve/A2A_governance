@@ -17,10 +17,9 @@ if ! command -v gcloud >/dev/null || ! command -v python3 >/dev/null; then
   exit 1
 fi
 
+CLOUD_ENV="$HOME/venv/a2agov-cloud"   # uv env outside the project; never cloud/.venv
 cd "$CLOUD_ROOT"
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
+UV_PROJECT_ENVIRONMENT="$CLOUD_ENV" uv sync --project "$CLOUD_ROOT" --frozen
 
 gcloud services enable \
   aiplatform.googleapis.com \
@@ -29,7 +28,7 @@ gcloud services enable \
   --project "$PROJECT_ID" --quiet
 
 echo "Deploying with Agent Identity and OpenTelemetry -> Cloud Trace."
-.venv/bin/adk deploy agent_engine \
+"$CLOUD_ENV/bin/adk" deploy agent_engine \
   --project "$PROJECT_ID" \
   --region "$REGION" \
   --display_name "Agent Identity Demo" \
@@ -39,4 +38,4 @@ echo "Deploying with Agent Identity and OpenTelemetry -> Cloud Trace."
 echo
 echo "The .agent_engine_config.json file caused Agent Identity provisioning."
 echo "Open Agent Platform -> Deployments -> Agent Identity Demo -> Identity."
-echo "Then run: cloud/.venv/bin/python cloud/show_identities.py"
+echo "Then run: ~/venv/a2agov-cloud/bin/python cloud/show_identities.py"

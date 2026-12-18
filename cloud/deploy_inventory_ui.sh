@@ -22,8 +22,8 @@ SERVICE="a2a-inventory-ui"
 SA_NAME="a2a-inventory-ui"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
-# The Google Cloud client libraries live in cloud/.venv, not the system python3.
-PY="$REPO_ROOT/cloud/.venv/bin/python"
+# The Google Cloud client libraries live in ~/venv/a2agov-cloud, not the system python3.
+PY="$HOME/venv/a2agov-cloud/bin/python"
 
 step() { echo; echo "=== $* ==="; }
 info() { echo "    $*"; }

@@ -37,7 +37,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 CLOUD_ROOT="$REPO_ROOT/cloud"
-PY="$CLOUD_ROOT/.venv/bin/python"
+PY="$HOME/venv/a2agov-cloud/bin/python"   # uv env outside the project; see init.sh
 
 usage() {
   # Print the header comment block and stop at the first line of code, so the
@@ -149,8 +149,8 @@ fi
 write_env_snapshot
 
 [[ -x "$PY" ]] || die "missing $PY.
-  The deploy tooling runs from its own virtualenv, separate from the local demo's:
-    python3 -m venv cloud/.venv && cloud/.venv/bin/pip install -r cloud/requirements.txt"
+  The deploy tooling runs from its own uv environment, separate from the local demo's:
+    UV_PROJECT_ENVIRONMENT=$HOME/venv/a2agov-cloud uv sync --project cloud"
 
 step "0. Preflight"
 command -v gcloud >/dev/null || die "gcloud is not on PATH"
@@ -403,7 +403,7 @@ cat <<NEXT
 
       source activate.sh
 
-    which sources .env and activates cloud/.venv, so the tools below need no
+    which sources .env and activates ~/venv/a2agov-cloud, so the tools below need no
     path prefix and no re-exporting. Then check the governance actually holds:
 
       python3 cloud/verify_cloud.py

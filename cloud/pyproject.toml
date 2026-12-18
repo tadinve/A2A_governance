@@ -1,0 +1,20 @@
+# Deploy and inspection tooling for Google Cloud (adk, gcloud helpers, KMS,
+# Secret Manager). Environment: ~/venv/a2agov-cloud -- never cloud/.venv.
+#   UV_PROJECT_ENVIRONMENT="$HOME/venv/a2agov-cloud" uv sync --project cloud
+# Separate from the root project because google-adk 2.6 needs
+# opentelemetry >=1.39 and the local demo pins 1.36.
+[project]
+name = "a2a-governance-cloud"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "google-cloud-aiplatform[adk,agent_engines]",
+    "google-adk[gcp,otel-gcp]==2.6.0",
+    "google-cloud-kms",
+    "google-cloud-secret-manager",
+    "a2a-sdk[http-server]",
+    "PyJWT>=2.8",
+]
+
+[tool.uv]
+package = false

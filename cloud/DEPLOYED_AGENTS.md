@@ -45,15 +45,15 @@ export GOOGLE_CLOUD_PROJECT="YOUR_PROJECT_ID"
 export GOOGLE_CLOUD_LOCATION="us-central1"
 gcloud auth application-default login
 
-cloud/.venv/bin/python cloud/deploy_a2a.py   # Procurement Agent (A2A)
+~/venv/a2agov-cloud/bin/python cloud/deploy_a2a.py   # Procurement Agent (A2A)
 bash cloud/deploy_agents.sh                  # Inventory + ADK Procurement
 ```
 
 Then create the KMS signing key and grant the two narrow roles:
 
 ```bash
-cloud/.venv/bin/python cloud/setup_kms_signing.py          # create key + grant
-cloud/.venv/bin/python cloud/setup_kms_signing.py --show   # inspect bindings
+~/venv/a2agov-cloud/bin/python cloud/setup_kms_signing.py          # create key + grant
+~/venv/a2agov-cloud/bin/python cloud/setup_kms_signing.py --show   # inspect bindings
 export KMS_SIGNING_KEY="...printed by the command above..."
 ```
 

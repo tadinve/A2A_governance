@@ -8,8 +8,8 @@ By default nothing is written: each case is a denial, which is the interesting
 half anyway. `--write` additionally runs a real reorder and repeats it, which
 creates a purchase order in live Zoho and proves the retry is idempotent.
 
-  cloud/.venv/bin/python cloud/verify_cloud.py
-  cloud/.venv/bin/python cloud/verify_cloud.py --write
+  ~/venv/a2agov-cloud/bin/python cloud/verify_cloud.py
+  ~/venv/a2agov-cloud/bin/python cloud/verify_cloud.py --write
 """
 from __future__ import annotations
 

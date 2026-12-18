@@ -29,7 +29,7 @@ ADK reads that file during `adk deploy`. The `--otel_to_cloud` flag sends deploy
 ## Show the identity
 
 ```bash
-cloud/.venv/bin/python cloud/show_identities.py
+~/venv/a2agov-cloud/bin/python cloud/show_identities.py
 ```
 
 You can also open Agent Platform -> Deployments -> **Agent Identity Demo** -> **Identity**. The value is a principal URI similar to:
