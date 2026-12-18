@@ -16,7 +16,6 @@ page, not because the data is static.
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 from typing import Any
 
@@ -31,21 +30,30 @@ _cache: dict[str, Any] = {"at": 0.0, "data": None}
 CACHE_SECONDS = int(os.getenv("SECURITY_PLANE_CACHE_SECONDS", "60"))
 
 
-def _gcloud(*args: str) -> Any:
-    """Run a gcloud read and parse JSON. Returns None on any failure.
+def _session():
+    """An authorized session as this workload's own identity.
 
-    Read-only by construction: every call site below is a describe/list/
-    get-iam-policy. Nothing here mutates the project.
+    REST rather than the gcloud CLI: the UI's container image carries no gcloud,
+    so every CLI read raised FileNotFoundError and the panel showed nothing.
     """
-    import json
+    import google.auth
+    import google.auth.transport.requests
 
+    credentials, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    return google.auth.transport.requests.AuthorizedSession(credentials)
+
+
+def _iam_policy(url: str) -> Any:
+    """GET a resource's IAM policy. Returns None on any failure.
+
+    Read-only by construction: every call site below is a getIamPolicy.
+    Nothing here mutates the project.
+    """
     try:
-        result = subprocess.run(
-            ["gcloud", *args, "--project", PROJECT, "--format", "json"],
-            capture_output=True, text=True, timeout=60)
-        if result.returncode != 0:
-            return None
-        return json.loads(result.stdout or "null")
+        response = _session().get(url, timeout=60)
+        response.raise_for_status()
+        return response.json()
     except Exception:
         return None
 
@@ -53,25 +61,15 @@ def _gcloud(*args: str) -> Any:
 def _reasoning_engines() -> tuple[list[dict[str, Any]], str | None]:
     """List deployed agents and their Agent Identity principals.
 
-    Via REST because this gcloud has no `ai reasoning-engines` group; the
-    deployment scripts read the same endpoint.
-
     Returns (engines, error). The error is returned rather than swallowed
     because an empty list and a failed query must not look identical on a page
     whose whole purpose is to show who holds which permission -- "no agent can
     do this" and "we could not find out" are opposite claims.
     """
-    import requests
-
     try:
-        token = subprocess.run(["gcloud", "auth", "print-access-token"],
-                               capture_output=True, text=True, timeout=60)
-        if token.returncode != 0:
-            return [], "could not obtain an access token"
         url = (f"https://{REGION}-aiplatform.googleapis.com/v1beta1/projects/"
                f"{PROJECT}/locations/{REGION}/reasoningEngines")
-        response = requests.get(
-            url, headers={"Authorization": f"Bearer {token.stdout.strip()}"}, timeout=60)
+        response = _session().get(url, timeout=60)
         response.raise_for_status()
         return response.json().get("reasoningEngines", []), None
     except Exception as exc:
@@ -102,10 +100,12 @@ def collect() -> dict[str, Any]:
     if _cache["data"] is not None and now - _cache["at"] < CACHE_SECONDS:
         return _cache["data"]
 
-    key_policy = _gcloud("kms", "keys", "get-iam-policy", KEY_ID,
-                         "--keyring", KEY_RING, "--location", REGION)
-    broker_policy = _gcloud("run", "services", "get-iam-policy", BROKER_SERVICE,
-                            "--region", REGION)
+    key_policy = _iam_policy(
+        f"https://cloudkms.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}"
+        f"/keyRings/{KEY_RING}/cryptoKeys/{KEY_ID}:getIamPolicy")
+    broker_policy = _iam_policy(
+        f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}"
+        f"/services/{BROKER_SERVICE}:getIamPolicy")
     engines, engines_error = _reasoning_engines()
 
     signers = [_short(m) for m in _members(key_policy, "roles/cloudkms.signerVerifier")]
@@ -114,7 +114,9 @@ def collect() -> dict[str, Any]:
 
     secrets: dict[str, list[str]] = {}
     for secret_id in ("zoho-invread-mcp-url", "zoho-procurewrite-mcp-url"):
-        policy = _gcloud("secrets", "get-iam-policy", secret_id)
+        policy = _iam_policy(
+            f"https://secretmanager.googleapis.com/v1/projects/{PROJECT}"
+            f"/secrets/{secret_id}:getIamPolicy")
         secrets[secret_id] = [
             _short(m) for m in _members(policy, "roles/secretmanager.secretAccessor")]
 

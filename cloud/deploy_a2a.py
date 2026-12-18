@@ -21,6 +21,10 @@ REQUIREMENTS = [
     "google-cloud-secret-manager>=2.20",
     "requests>=2.31",
     "google-cloud-kms>=3.0",
+    # Cloud Trace for this agent -- see procurement_a2a/telemetry.py.
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-gcp-trace",
+    "opentelemetry-instrumentation-requests",
 ]
 
 
@@ -68,6 +72,9 @@ def main() -> int:
               f"agent; Agent Runtime rejects an empty env var outright.", file=sys.stderr)
         return 2
     env_vars = dict(required)
+    # The same switch `adk deploy --otel_to_cloud` sets on the ADK agents. The
+    # A2A template does not read it; procurement_a2a/telemetry.py does.
+    env_vars["GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY"] = "true"
     optional_org_id = os.environ.get("ZOHO_ORGANIZATION_ID", "").strip()
     if optional_org_id:
         env_vars["ZOHO_ORGANIZATION_ID"] = optional_org_id

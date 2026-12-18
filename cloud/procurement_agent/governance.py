@@ -86,6 +86,25 @@ def _broker_identity_token(audience: str) -> tuple[str, str]:
     when this fails.
     """
     errors = []
+    # Unbound, for this one audience only. Since google-auth's bound-ID-token
+    # change, fetch_id_token in Agent Runtime returns a certificate-bound token
+    # (a `cnf` claim). Cloud Run IAM enforces that binding, but a plain *.run.app
+    # endpoint never asks for a client certificate, so every bound token is
+    # refused at the front door: 401 "The access token could not be verified".
+    # Every other token this agent uses stays bound; the broker still verifies
+    # this one's signature, audience and principal itself.
+    try:
+        import google.auth.transport.requests
+        from google.auth import compute_engine
+
+        request = google.auth.transport.requests.Request()
+        credentials = compute_engine.IDTokenCredentials(
+            request, audience, use_metadata_identity_endpoint=True, bind_id_token=False)
+        credentials.refresh(request)
+        return credentials.token, "metadata_unbound"
+    except Exception as exc:
+        errors.append(f"metadata_unbound: {type(exc).__name__}")
+
     try:
         import google.auth.transport.requests
         from google.oauth2 import id_token as google_id_token

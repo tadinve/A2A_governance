@@ -176,7 +176,11 @@ ZOHO_REORDER_POLICY="${ZOHO_REORDER_POLICY:-{\"DEMO-WIDGET-A\":{\"target_stock\"
 EXECUTION_MODE="direct"
 [[ -n "$INVENTORY_AGENT_RESOURCE" ]] && EXECUTION_MODE="agent"
 
-ENV_VARS="^@^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=${REGION}@TRACE_EXPORTER=gcp@ZOHO_ORGANIZATION_ID=${ZOHO_ORGANIZATION_ID}@DEMO_SKU=${DEMO_SKU}@ZOHO_REORDER_POLICY=${ZOHO_REORDER_POLICY}@EXECUTION_MODE=${EXECUTION_MODE}@INVENTORY_AGENT_RESOURCE=${INVENTORY_AGENT_RESOURCE}"
+# The UI is --no-allow-unauthenticated, so a browser reaches it through
+# `gcloud run services proxy` on localhost; its Origin must be trusted or the
+# same-origin check refuses every action. Exact origins, comma-separated.
+TRUSTED_ORIGINS="${TRUSTED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}"
+ENV_VARS="^@^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}@GOOGLE_CLOUD_LOCATION=${REGION}@TRACE_EXPORTER=gcp@ZOHO_ORGANIZATION_ID=${ZOHO_ORGANIZATION_ID}@DEMO_SKU=${DEMO_SKU}@ZOHO_REORDER_POLICY=${ZOHO_REORDER_POLICY}@EXECUTION_MODE=${EXECUTION_MODE}@INVENTORY_AGENT_RESOURCE=${INVENTORY_AGENT_RESOURCE}@TRUSTED_ORIGINS=${TRUSTED_ORIGINS}"
 
 # One label records the entire desired state -- the image and every environment
 # variable -- so "does this actually need redeploying?" is a single comparison
@@ -199,6 +203,7 @@ else
     --service-account "$SA_EMAIL" \
     --no-allow-unauthenticated \
     --min-instances 1 --max-instances 1 --timeout 300 \
+    --no-cpu-throttling \
     --labels "a2aconfig=${DESIRED_CONFIG}" \
     --set-secrets "SESSION_SECRET=a2a-ui-session-secret:latest" \
     --set-env-vars "$ENV_VARS" \

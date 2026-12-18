@@ -23,6 +23,8 @@ evidence/*.jsonl
 
 # OS
 .DS_Store
+# Google Drive for desktop drops an "Icon\r" file in every synced folder
+Icon?
 
 # ADK deploy scratch folders
 cloud/*_tmp*/

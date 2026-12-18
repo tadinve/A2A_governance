@@ -119,5 +119,18 @@ def require_same_origin(request: Request) -> None:
     if origin is None:
         return  # same-origin fetches from the page itself omit Origin
     host = request.headers.get("host", "")
-    if origin.split("://")[-1] != host:
-        raise HTTPException(403, "Cross-origin request refused")
+    if origin.split("://")[-1] == host or origin in _trusted_origins():
+        return
+    raise HTTPException(403, "Cross-origin request refused")
+
+
+def _trusted_origins() -> set[str]:
+    """Exact origins allowed besides the UI's own host, from TRUSTED_ORIGINS.
+
+    For `gcloud run services proxy`: the browser's Origin is the local proxy
+    while the Host it forwards is the run.app service, so the same-host check
+    alone refuses every action. Exact matches only -- no wildcards -- so every
+    other site is still refused.
+    """
+    raw = os.getenv("TRUSTED_ORIGINS", "")
+    return {o.strip().rstrip("/") for o in raw.split(",") if o.strip()}

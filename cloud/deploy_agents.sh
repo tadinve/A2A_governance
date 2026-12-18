@@ -54,6 +54,13 @@ else
 fi
 ADK="$CLOUD_ROOT/.venv/bin/adk"
 
+# Prompt and response text in the trace spans. `adk deploy --otel_to_cloud`
+# defaults this to false when the .env leaves it unset; on here so a trace
+# shows what the model was asked and answered, not only its token counts and
+# timings. That puts Zoho data and user text into Cloud Trace -- set
+# CAPTURE_PROMPTS=false to deploy without it.
+CAPTURE_PROMPTS="${CAPTURE_PROMPTS:-true}"
+
 # The delegation key lives in Cloud KMS and is non-exportable. Agents receive
 # only the key's resource name and the Auth Broker's URL -- never key material.
 KMS_SIGNING_KEY="${KMS_SIGNING_KEY:-}"
@@ -128,6 +135,8 @@ if [[ "$ONLY" == "both" || "$ONLY" == "procurement" ]]; then
     echo "ZOHO_REORDER_POLICY=$ZOHO_REORDER_POLICY"
     echo "DEMO_SKU=$DEMO_SKU"
     echo "AGENT_GATEWAY_CA_TRUST=$AGENT_GATEWAY_CA_TRUST"
+    echo "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=$CAPTURE_PROMPTS"
+    echo "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=$CAPTURE_PROMPTS"
   } > "$STAGED_P"
   deploy_agent procurement_agent "Procurement Agent"
   cleanup_p
@@ -159,6 +168,8 @@ if [[ "$ONLY" == "both" || "$ONLY" == "inventory" ]]; then
     echo "ZOHO_REORDER_POLICY=$ZOHO_REORDER_POLICY"
     echo "DEMO_SKU=$DEMO_SKU"
     echo "AGENT_GATEWAY_CA_TRUST=$AGENT_GATEWAY_CA_TRUST"
+    echo "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=$CAPTURE_PROMPTS"
+    echo "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=$CAPTURE_PROMPTS"
   } > "$STAGED"
   info "staged PROCUREMENT_A2A and the KMS key name into the upload (no key material)"
   deploy_agent inventory_agent "Inventory Agent"

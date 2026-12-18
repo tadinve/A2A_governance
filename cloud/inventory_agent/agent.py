@@ -264,8 +264,15 @@ def request_reorder_from_procurement_agent(sku: str, quantity: int) -> dict:
         host = (f"{region}-aiplatform.mtls.googleapis.com" if mtls
                 else f"{region}-aiplatform.googleapis.com")
         url = f"https://{host}/v1beta1/{PROCUREMENT_A2A}/a2a/message:send"
-        response = session.post(url, json=body, timeout=180, headers={
-            "Content-Type": "application/json", "A2A-Version": "1.0"})
+        headers = {"Content-Type": "application/json", "A2A-Version": "1.0"}
+        # Carry this trace across the hop (W3C traceparent), so Procurement
+        # Agent's spans can join it rather than starting a disconnected trace.
+        try:
+            from opentelemetry.propagate import inject
+            inject(headers)
+        except Exception:  # noqa: BLE001 - tracing never blocks the call
+            pass
+        response = session.post(url, json=body, timeout=180, headers=headers)
     except Exception as exc:  # noqa: BLE001 - surface the real failure
         return {"status": "error", "error_message": f"{type(exc).__name__}: {exc}"}
 

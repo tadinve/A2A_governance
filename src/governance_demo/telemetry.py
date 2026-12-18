@@ -8,7 +8,7 @@ from typing import Sequence
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter, SpanExportResult
 
 from .settings import EVIDENCE_DIR, ensure_directories
 
@@ -51,7 +51,11 @@ def configure_telemetry(service_name: str) -> None:
     if os.getenv("TRACE_EXPORTER", "file").lower() == "gcp":
         from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
 
-        provider.add_span_processor(SimpleSpanProcessor(CloudTraceSpanExporter()))
+        # Batched, never Simple: a Simple processor exports on the thread that
+        # ends the span -- in uvicorn, the event loop -- and the server span
+        # ends after the response, when Cloud Run has throttled the CPU. One
+        # stalled gRPC export (retried for 120s) then froze every request.
+        provider.add_span_processor(BatchSpanProcessor(CloudTraceSpanExporter()))
 
     trace.set_tracer_provider(provider)
 

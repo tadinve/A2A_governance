@@ -14,7 +14,7 @@ from a2a.helpers.proto_helpers import new_text_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 
-from . import governance
+from . import governance, telemetry
 
 AGENT_ID = "procurement-agent"
 DEFAULT_SKU = os.getenv("DEMO_SKU", "DEMO-WIDGET-A")
@@ -42,15 +42,29 @@ def _parse(text: str) -> dict:
 
 
 def _reply(payload: dict) -> str:
+    telemetry.annotate(**{"procurement.status": payload.get("status"),
+                          "procurement.reason": payload.get("reason")})
     return json.dumps(payload, indent=2, sort_keys=True)
 
 
 class ProcurementAgentExecutor(AgentExecutor):
     """Drafts purchase orders. Has no capability to approve one."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        telemetry.configure()
+
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        with telemetry.tracer().start_as_current_span(
+                "procurement_a2a.execute", context=telemetry.parent_context(context)):
+            await self._execute(context, event_queue)
+
+    async def _execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         request = _parse(context.get_user_input())
         action = request.get("action", "create_po")
+        telemetry.annotate(**{"procurement.action": action, "procurement.sku": request.get("sku"),
+                              "procurement.quantity": request.get("quantity"),
+                              "procurement.delegation_presented": bool(request.get("delegated_token"))})
 
         # A write requires a human delegation. Not "verifies one if offered" --
         # requires one. The earlier version treated the token as optional and
