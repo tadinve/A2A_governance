@@ -20,4 +20,13 @@ gcloud config set project "$GOOGLE_CLOUD_PROJECT" 2>/dev/null
 # Note: this sets the active gcloud project for the whole machine, not just this terminal.
 gcloud projects describe "$GOOGLE_CLOUD_PROJECT" >/dev/null 2>&1 || gcloud auth login
 gcloud config set project "$GOOGLE_CLOUD_PROJECT" 2>/dev/null
-gcloud auth application-default print-access-token >/dev/null 2>&1 || gcloud auth application-default login
+# Application Default Credentials (used by the Python tooling and ADK) must be the
+# same lab account: set-quota-project is refused when they belong to an account
+# that cannot use this project, e.g. a personal account from other work.
+if ! gcloud auth application-default print-access-token >/dev/null 2>&1 \
+   || ! gcloud auth application-default set-quota-project "$GOOGLE_CLOUD_PROJECT" >/dev/null 2>&1; then
+  echo "Application Default Credentials are missing or belong to another account."
+  echo "Log in as: $(gcloud config get-value account 2>/dev/null)"
+  gcloud auth application-default login \
+    && gcloud auth application-default set-quota-project "$GOOGLE_CLOUD_PROJECT" >/dev/null
+fi

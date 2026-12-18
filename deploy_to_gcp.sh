@@ -203,7 +203,21 @@ info "application default credentials present"
 # happened to be active the last time someone ran `gcloud auth
 # application-default login` on this machine, which after a lab rebuild is a
 # project that may no longer exist.
-gcloud auth application-default set-quota-project "$PROJECT_ID" --quiet >/dev/null 2>&1 || true
+#
+# If Google refuses it, the ADC belongs to an account that cannot use this
+# project at all (typically a personal account left over from other work, while
+# gcloud itself is the lab account). Ignoring that used to fail later and
+# confusingly: the KMS step reported the API "disabled in project <other>".
+# So a refusal means: log in to ADC again, as the lab account.
+if ! gcloud auth application-default set-quota-project "$PROJECT_ID" --quiet >/dev/null 2>&1; then
+  echo
+  echo "    Application Default Credentials belong to an account that cannot use"
+  echo "    '$PROJECT_ID'. Log in again, choosing $(gcloud config get-value account 2>/dev/null):"
+  gcloud auth application-default login || die "gcloud auth application-default login did not complete"
+  gcloud auth application-default set-quota-project "$PROJECT_ID" --quiet >/dev/null 2>&1 \
+    || die "ADC still cannot use '$PROJECT_ID'. In the browser, sign in as the lab account."
+fi
+info "application default credentials: quota project $PROJECT_ID"
 
 gcloud config set project "$PROJECT_ID" --quiet \
   || die "gcloud config set project failed even after a working login -- rerun this script"
