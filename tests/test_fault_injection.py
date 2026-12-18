@@ -111,3 +111,52 @@ def test_ten_retries_of_one_business_request_create_one_order(world):
     results = [create(gov) for _ in range(10)]
     assert len(zoho.orders) == 1
     assert sum(not r["idempotent_replay"] for r in results) == 1
+
+
+# --- retries versus new intents (Jamie's review, 2026-12-18) ---------------
+
+def create_for(gov, intent, quantity=73):
+    reference = f"A2A-{gov.operation_id('demo-user', intent, 'DEMO-WIDGET-A', quantity)}"
+    return gov.create_draft(item_id="i1", quantity=quantity, rate=245.0, vendor_id="v1",
+                            reference_number=reference)
+
+
+def test_twenty_retries_of_one_intent_create_one_order(world):
+    gov, zoho = world
+    results = [create_for(gov, "intent-A") for _ in range(20)]
+    assert len(zoho.orders) == 1
+    assert sum(not r["idempotent_replay"] for r in results) == 1
+
+
+def test_two_independent_identical_intents_create_two_orders(world):
+    """Same human, SKU and quantity, asked for twice: two orders, not a replay."""
+    gov, zoho = world
+    first = create_for(gov, "intent-A")
+    second = create_for(gov, "intent-B")
+    assert len(zoho.orders) == 2
+    assert first["purchaseorder_id"] != second["purchaseorder_id"]
+    assert second["idempotent_replay"] is False
+
+
+def test_a_reorder_after_the_first_order_is_received_is_a_new_order(world):
+    """The old key merged this into the received order and left the shelf empty."""
+    gov, zoho = world
+    first = create_for(gov, "intent-A")
+    zoho.orders[first["purchaseorder_id"]]["status"] = "received"
+    later = create_for(gov, "intent-later")
+    assert later["idempotent_replay"] is False
+    assert len(zoho.orders) == 2
+
+
+def test_retrying_an_intent_whose_order_was_rejected_does_not_raise_it_again(world):
+    """The approver's decision is final for that intent: the retry gets the
+    rejected order back. A new request from the human is a new intent."""
+    gov, zoho = world
+    first = create_for(gov, "intent-A")
+    zoho.orders[first["purchaseorder_id"]]["status"] = "rejected"
+    retried = create_for(gov, "intent-A")
+    assert retried["idempotent_replay"] is True
+    assert retried["status"] == "rejected"
+    assert len(zoho.orders) == 1
+    assert create_for(gov, "intent-B")["idempotent_replay"] is False
+    assert len(zoho.orders) == 2

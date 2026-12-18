@@ -16,9 +16,12 @@ from .telemetry import instrument_fastapi
 
 
 
-def operation_id(subject: str, sku: str, quantity: int) -> str:
-    """Same derivation as cloud/*/governance.py operation_id: one business request, one key."""
-    return hashlib.sha256(f"{subject}|{sku.upper()}|{int(quantity)}".encode()).hexdigest()[:12]
+def operation_id(subject: str, intent_id: str, sku: str, quantity: int) -> str:
+    """Same derivation as cloud/*/governance.py operation_id: one purchase intent, one key."""
+    intent = str(intent_id or "").strip()
+    if not intent:
+        raise ValueError("operation_id needs the intent id of the human's request")
+    return hashlib.sha256(f"{subject}|{intent}|{sku.upper()}|{int(quantity)}".encode()).hexdigest()[:12]
 
 app = FastAPI(title="Procurement Agent", version="2.0")
 instrument_fastapi(app, "procurement-agent")
@@ -80,12 +83,15 @@ async def a2a(payload: dict, authorization: str | None = Header(None), x_gateway
     if action == "create_po" and "purchase.request" in str(claims.get("scope", "")).split():
         tool = "create_purchase_order_draft"
         semantic_scope = "purchaseorder.create"
-        # The idempotency key is derived from the business request -- which human
-        # (from the verified token, not agent-supplied metadata), which SKU, how
-        # many -- never from the per-attempt request id. A per-attempt id made
-        # every retried or double-submitted /ask a second purchase order; the
-        # cloud agents already derive it this way (governance.operation_id).
-        operation = operation_id(str(claims.get("sub", "")), str(metadata.get("sku", metadata["item_id"])), int(metadata["quantity"]))
+        # The idempotency key names one purchase intent: which human (from the
+        # verified token, not agent-supplied metadata), which request of theirs
+        # (intent_id, minted where the human asked), which SKU, how many.
+        # Retries of the intent share it; a new request from the same human for
+        # the same goods gets a new one. Same derivation as the cloud agents.
+        intent = str(metadata.get("intent_id") or "").strip()
+        if not intent:
+            raise HTTPException(400, "create_po requires an intent_id for the human's request")
+        operation = operation_id(str(claims.get("sub", "")), intent, str(metadata.get("sku", metadata["item_id"])), int(metadata["quantity"]))
         arguments = {"item_id": metadata["item_id"], "quantity": metadata["quantity"], "rate": metadata["rate"], "vendor_id": metadata["vendor_id"], "reference_number": f"A2A-{operation}", "idempotency_key": operation}
     elif action == "get_status" and "purchase.status" in str(claims.get("scope", "")).split():
         tool = "get_purchase_order_status"

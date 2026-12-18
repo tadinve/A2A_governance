@@ -12,6 +12,7 @@ import uuid
 import google.auth
 import google.auth.transport.requests
 from google.adk.agents import Agent
+from google.adk.tools import ToolContext
 
 from . import governance
 
@@ -206,7 +207,8 @@ def diagnose_outbound_auth() -> dict:
     return report
 
 
-def request_reorder_from_procurement_agent(sku: str, quantity: int) -> dict:
+def request_reorder_from_procurement_agent(sku: str, quantity: int,
+                                          tool_context: ToolContext) -> dict:
     """Ask Procurement Agent to draft a purchase order, over the A2A protocol.
 
     Mints a delegated token carrying the demo's human-subject claim and this
@@ -216,11 +218,12 @@ def request_reorder_from_procurement_agent(sku: str, quantity: int) -> dict:
     That JWT is this demo's delegation model, separate from the Google Cloud
     Agent Identity that authenticates the transport.
 
-    The request also carries an operation id, derived here from the human and
-    the order rather than generated per attempt. It is what makes a retry of
-    this call idempotent: Procurement Agent turns it into the Zoho reference
-    number, and a second attempt finds the first purchase order instead of
-    raising another one.
+    The request also carries the intent id: the ADK invocation, one human
+    message, which the platform supplies and the model cannot set. Procurement
+    Agent derives the operation id from it, the verified human and the order. Calling
+    this again in the same turn (a retry) reuses it, so Procurement Agent finds
+    the first purchase order instead of raising another; a later request from
+    the human is a new invocation and a new order.
     """
     if not PROCUREMENT_A2A:
         return {"status": "error",
@@ -233,11 +236,16 @@ def request_reorder_from_procurement_agent(sku: str, quantity: int) -> dict:
         return {"status": "error", "outcome": "DENIED by delegation policy",
                 "detail": str(denied)}
 
+    # The intent is the human's message (ADK invocation), not the model's call:
+    # retries inside the turn share it, a new request from the human does not.
+    # Procurement Agent computes the same operation id from its verified copy
+    # of the subject; it is computed here only to report it.
+    intent = tool_context.invocation_id
     operation = governance.operation_id(
-        str(delegated["claims"]["sub"]), sku, quantity)
+        str(delegated["claims"]["sub"]), intent, sku, quantity)
     payload = json.dumps({
         "action": "create_po", "sku": sku.upper(), "quantity": quantity,
-        "operation_id": operation,
+        "intent_id": intent,
         "delegated_token": delegated["access_token"],
     })
     region = PROCUREMENT_A2A.split("/locations/")[1].split("/")[0]
@@ -300,9 +308,9 @@ def request_reorder_from_procurement_agent(sku: str, quantity: int) -> dict:
                 "detail": response.text[:500],
                 "operation_id": operation,
                 "sent_delegation": delegated["claims"],
-                "retry_is_safe": ("Yes. Retrying this call recomputes the same "
-                                  "operation_id, so it cannot create a second "
-                                  "purchase order.")}
+                "retry_is_safe": ("Yes, within this turn. Retrying this call "
+                                  "recomputes the same operation_id, so it cannot "
+                                  "create a second purchase order.")}
 
     # The reply is an A2A message envelope; pull the first text part out of it.
     found: list[str] = []

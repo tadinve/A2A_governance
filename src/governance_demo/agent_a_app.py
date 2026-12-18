@@ -83,19 +83,26 @@ def identity() -> dict:
 
 
 @app.post("/ask")
-async def ask(payload: AskRequest, authorization: str | None = Header(None)) -> dict:
+async def ask(payload: AskRequest, authorization: str | None = Header(None),
+              idempotency_key: str | None = Header(None)) -> dict:
     try:
         user_token = bearer_token(authorization)
         user_claims = decode_token(user_token, audience=AGENT_ID)
     except Exception as exc:
         raise HTTPException(401, "User authentication failed") from exc
     request_id = str(uuid.uuid4())
+    # The purchase intent. A caller that may retry sends an Idempotency-Key
+    # header and reuses it on every retry; without one, this request is its own
+    # intent. Either way it is minted outside any model.
+    intent_id = (idempotency_key or "").strip() or request_id
+    if len(intent_id) > 128:
+        raise HTTPException(400, "Idempotency-Key is limited to 128 characters")
     sku_match = re.search(r"CK-[A-Z]+-\d+", payload.text.upper())
     sku = sku_match.group(0) if sku_match else "CK-GPU-42"
     with tracer.start_as_current_span("agent.invoke inventory-agent") as span:
         span.set_attribute("agent.id", AGENT_ID)
         span.set_attribute("enduser.id", user_claims["sub"])
-        record(AGENT_ID, "USER_REQUEST_ACCEPTED", request_id=request_id, user=user_claims["sub"], sku=sku)
+        record(AGENT_ID, "USER_REQUEST_ACCEPTED", request_id=request_id, intent_id=intent_id, user=user_claims["sub"], sku=sku)
         async with shared_async_client() as client:
             registry_token = await _agent_token(client, "registry", "registry.read")
             registry_response = await client.get(f"{REGISTRY_URL}/registry", headers={"Authorization": f"Bearer {registry_token}"})
@@ -113,7 +120,7 @@ async def ask(payload: AskRequest, authorization: str | None = Header(None)) -> 
                 a2a_delegation = await _exchange(client, user_token, "procurement-agent", "purchase.request")
                 message = {
                     "jsonrpc": "2.0", "id": request_id, "method": "message/send",
-                    "params": {"message": {"messageId": f"msg-{uuid.uuid4()}", "role": "user", "parts": [{"kind": "text", "text": f"Prepare a purchase order for {reorder_quantity} units of {sku}"}], "metadata": {"action": "create_po", "sku": sku, "item_id": item["item_id"], "quantity": reorder_quantity, "rate": item["purchase_rate"], "vendor_id": item["preferred_vendor_id"], "original_user": user_claims["sub"], "request_id": request_id}}}
+                    "params": {"message": {"messageId": f"msg-{uuid.uuid4()}", "role": "user", "parts": [{"kind": "text", "text": f"Prepare a purchase order for {reorder_quantity} units of {sku}"}], "metadata": {"action": "create_po", "sku": sku, "item_id": item["item_id"], "quantity": reorder_quantity, "rate": item["purchase_rate"], "vendor_id": item["preferred_vendor_id"], "original_user": user_claims["sub"], "request_id": request_id, "intent_id": intent_id}}}
                 }
                 procurement_result = await _route(client, "procurement-agent", a2a_delegation["access_token"], message)
                 po = procurement_result["result"]["metadata"]["purchase_order"]
@@ -122,6 +129,7 @@ async def ask(payload: AskRequest, authorization: str | None = Header(None)) -> 
                 answer = f"Zoho reports {item['stock_on_hand']} units of {sku}; no reorder is required."
     return {
         "request_id": request_id,
+        "intent_id": intent_id,
         "answer": answer,
         "inventory": item,
         "purchase_order": procurement_result["result"]["metadata"]["purchase_order"] if procurement_result else None,

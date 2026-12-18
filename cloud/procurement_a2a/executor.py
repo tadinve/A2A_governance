@@ -180,14 +180,26 @@ class ProcurementAgentExecutor(AgentExecutor):
                 "reason": f"{sku} is not below its reorder level; no purchase order needed."})))
             return
 
-        # The operation id travels with the request. A caller that omits it gets
-        # one derived from the same three facts, so a direct retry is idempotent
-        # too; what is gone is the per-attempt UUID that made every retry a new
-        # purchase order.
-        operation = str(request.get("operation_id") or "").strip()
-        derived = not operation
-        if not operation:
-            operation = governance.operation_id(subject, sku, quantity)
+        # The intent id names the human's request and must come from the caller,
+        # who knows where that request began; this agent cannot recover it.
+        # Deriving the key from (human, SKU, quantity) alone merged every later
+        # identical request into the first order, and a per-attempt id made
+        # every retry a second order. So a write without one is refused.
+        intent = str(request.get("intent_id") or "").strip()
+        if not intent:
+            await event_queue.enqueue_event(new_text_message(_reply({
+                "status": "denied",
+                "reason": "create_po requires an intent_id for the human's request",
+                "note": ("The intent id is what lets a retry find the order it "
+                         "already created while a new request creates a new one. "
+                         "Without it this agent cannot tell the two apart, so it "
+                         "writes nothing."),
+            })))
+            return
+        # The key is computed here, with the subject from the verified token,
+        # so a caller cannot present another human's key and be handed that
+        # human's order.
+        operation = governance.operation_id(subject, intent, sku, quantity)
 
         try:
             # This agent's own delegation down into the procurement MCP, always
@@ -216,7 +228,7 @@ class ProcurementAgentExecutor(AgentExecutor):
             "human_approval": "REQUIRED. This agent cannot approve it.",
             "idempotency": {
                 "operation_id": operation,
-                "source": "derived from the request" if derived else "supplied by the caller",
+                "intent_id": intent,
                 "reference_number": po.get("reference_number"),
                 "replayed_an_existing_order": po.get("idempotent_replay"),
             },

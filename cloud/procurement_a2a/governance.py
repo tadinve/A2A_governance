@@ -492,24 +492,38 @@ def sku_from_text(text: str, default: str) -> str:
     return default
 
 
-def operation_id(subject: str, sku: str, quantity: int) -> str:
-    """A stable identifier for one business request, derived not invented.
+def operation_id(subject: str, intent_id: str, sku: str, quantity: int) -> str:
+    """The idempotency key for one purchase intent: retries share it, new intents don't.
 
-    The point of an idempotency key is that a retry produces the *same* key. A
-    fresh UUID per attempt cannot: it guarantees a second purchase order every
-    time a response is lost. So the identifier is a digest of what makes the
-    request what it is -- which human asked, for which SKU, in what quantity --
-    and any party holding those three can recompute it without coordination.
+    Two requests can look identical -- same human, SKU and quantity -- and still
+    be different things:
 
-    That deliberately collapses two identical requests from the same human into
-    one order. For a reorder that is the behaviour you want, and it is close to
-    free: a genuinely new order raised after the first one lands computes a
-    different quantity, because the reorder plan nets off the stock already
-    inbound on the first. Identical inputs therefore mean a retry far more often
-    than they mean a second order, and erring the other way writes real money
-    into Zoho twice.
+    * a **retry** of one intent (a lost response, a model calling the tool
+      again in the same turn) must find the order already created;
+    * a **new intent** (the human asks again later, or a reorder after the first
+      order was received) must create a new order.
+
+    The business fields alone cannot tell these apart. An earlier version keyed
+    on (subject, SKU, quantity) only, which was safe for retries but merged
+    every later identical request into the first order forever, including an
+    order that had been received or rejected: the shelf stayed empty and the
+    agent reported an "idempotent replay".
+
+    So the key also carries ``intent_id``: an identifier for the human's request,
+    minted by the system where the human acted -- the ADK invocation in the
+    cloud (one human message), the caller's ``Idempotency-Key`` or the
+    request id locally -- and never by the model. Retries inside that intent
+    reuse it; a new intent gets a new one. Once an intent's order is decided,
+    the decision is final: retrying that intent returns the decided order, even
+    a rejected one, and never raises a second.
+
+    The subject stays in the key so one human's intent id can never collide
+    with another's.
     """
-    material = f"{subject}|{sku.upper()}|{int(quantity)}"
+    intent = str(intent_id or "").strip()
+    if not intent:
+        raise ValueError("operation_id needs the intent id of the human's request")
+    material = f"{subject}|{intent}|{sku.upper()}|{int(quantity)}"
     return hashlib.sha256(material.encode()).hexdigest()[:12]
 
 
