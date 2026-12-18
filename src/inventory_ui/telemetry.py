@@ -25,11 +25,12 @@ finds nothing, or finds two:
 """
 from __future__ import annotations
 
-from governance_demo.telemetry import configure_telemetry
+from governance_demo.telemetry import audit_refusals, configure_telemetry
 
 
 def instrument_ui(app) -> None:
     configure_telemetry("inventory-ui")
+    audit_refusals(app, "inventory-ui")
 
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.instrumentation.requests import RequestsInstrumentor

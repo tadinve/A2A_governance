@@ -130,6 +130,16 @@ def log(run_id: str, step: str, detail: str = "") -> None:
     connection().execute(
         "INSERT INTO activity (run_id, at, step, detail) VALUES (?,?,?,?)",
         (run_id, _now(), step, detail))
+    # The same event goes to the shared audit stream (stdout -> Cloud Logging),
+    # with the trace id, so UI decisions are searchable and countable alongside
+    # every other component's. The activity table is for the page; this is for
+    # operators.
+    try:
+        from governance_demo import audit
+
+        audit.record("inventory-ui", step.upper(), run_id=run_id, detail=audit.scrub_urls(detail))
+    except Exception:
+        pass
 
 
 # --- runs -------------------------------------------------------------------

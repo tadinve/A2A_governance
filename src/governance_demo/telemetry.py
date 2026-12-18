@@ -60,8 +60,32 @@ def configure_telemetry(service_name: str) -> None:
     trace.set_tracer_provider(provider)
 
 
+def audit_refusals(app, component: str) -> None:
+    """Record every 401 and 403 the service returns as a REQUEST_DENIED audit event.
+
+    Controls that refuse a request should leave a record whether or not their
+    author remembered to call audit.record: a refusal nobody can count is a
+    refusal nobody can alert on. One handler per service guarantees it; the
+    specific events some controls also record (AUTHORIZATION_DENIED,
+    SEPARATION_OF_DUTIES_DENIED, ...) say *which* control refused.
+    """
+    from fastapi.exception_handlers import http_exception_handler
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    from .audit import record
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _refusal(request, exc):  # noqa: ANN001 - FastAPI handler signature
+        if exc.status_code in (401, 403):
+            route = getattr(request.scope.get("route"), "path", None) or request.url.path
+            record(component, "REQUEST_DENIED", status=exc.status_code, method=request.method,
+                   route=route, reason=str(exc.detail)[:200])
+        return await http_exception_handler(request, exc)
+
+
 def instrument_fastapi(app, service_name: str) -> None:
     configure_telemetry(service_name)
+    audit_refusals(app, service_name)
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 

@@ -134,6 +134,9 @@ def create_purchase_order(
         raise HTTPException(403, "Vendor is not on the approved vendor list")
     if x_idempotency_key and x_idempotency_key in IDEMPOTENCY:
         po = PURCHASE_ORDERS[IDEMPOTENCY[x_idempotency_key]]
+        # A retry answered from the idempotency record: the duplicate order that
+        # did not happen. Counted as a metric (duplicates prevented).
+        record("zoho-emulator", "IDEMPOTENT_REPLAY", oauth_client=claims["client_id"], po_id=po["purchaseorder_id"])
         return {"code": 0, "message": "idempotent replay", "purchaseorder": po}
 
     normalized_lines = []
