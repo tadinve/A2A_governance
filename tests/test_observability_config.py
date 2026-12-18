@@ -89,3 +89,13 @@ def test_every_refusal_event_the_code_emits_is_attributed_in_metric_7():
                 if e.endswith(("_DENIED", "_REJECTED", "_BLOCKED")) and e != "REQUEST_DENIED"}
     refusals.discard("REJECTED")  # a human's business decision, not a control refusing
     assert refusals <= DENIAL_EVENTS | {"BROKER_TOKEN_VERIFY_FAILED"}, refusals - DENIAL_EVENTS
+
+
+def test_every_alert_condition_names_a_resource_type():
+    """Cloud Monitoring rejects (HTTP 400) an alert filter on a log-based metric
+    that does not restrict resource.type; found when the KMS alert failed to
+    create in the lab project."""
+    for path in (OBS / "alerts").glob("*.json"):
+        for condition in _json(path)["conditions"]:
+            spec = condition.get("conditionThreshold") or condition.get("conditionAbsent") or {}
+            assert "resource.type" in spec.get("filter", ""), f"{path.name}: {condition['displayName']}"

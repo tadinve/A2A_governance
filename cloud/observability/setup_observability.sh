@@ -75,6 +75,7 @@ fi
 
 step "3. Alert policies"
 existing_alerts=""
+FAILED_ALERTS=()
 if $APPLY; then
   TOKEN="$(gcloud auth print-access-token)"
   existing_alerts="$(curl -fsS "${API}/alertPolicies?pageSize=200" -H "Authorization: Bearer ${TOKEN}" \
@@ -93,9 +94,20 @@ for f in "$HERE"/alerts/*.json; do
 p = json.load(open(sys.argv[1]))
 if sys.argv[2]: p["notificationChannels"] = [sys.argv[2]]
 print(json.dumps(p))' "$f" "$CHANNEL")"
-  curl -fsS -X POST "${API}/alertPolicies" -H "Authorization: Bearer ${TOKEN}" \
-    -H "Content-Type: application/json" -d "$body" >/dev/null
-  echo "  created: $display"
+  # Not curl -f: on a 4xx the API's own message says what is wrong, so print it
+  # and carry on with the other policies rather than stopping the whole setup.
+  response="$(curl -sS -w '\n%{http_code}' -X POST "${API}/alertPolicies" -H "Authorization: Bearer ${TOKEN}" \
+    -H "Content-Type: application/json" -d "$body")"
+  code="${response##*$'\n'}"
+  if [[ "$code" == 200 ]]; then
+    echo "  created: $display"
+  else
+    echo "  FAILED ($code): $display"
+    printf '%s\n' "${response%$'\n'*}" | python3 -c 'import json,sys
+try: print("    " + json.load(sys.stdin)["error"]["message"])
+except Exception: print("    (no error message in the response)")'
+    FAILED_ALERTS+=("$display")
+  fi
 done
 
 step "4. Dashboard"
@@ -145,5 +157,10 @@ for sink in "$SINK" "$EVAL_SINK"; do
 done
 
 step "Done"
+if (( ${#FAILED_ALERTS[@]} )); then
+  echo "  Alert policies NOT created: ${FAILED_ALERTS[*]}"
+  echo "  Fix the reported error and re-run with --apply; existing objects are kept."
+fi
 echo "Dashboard: https://console.cloud.google.com/monitoring/dashboards?project=${PROJECT_ID}"
 echo "Trend queries: cloud/observability/queries/ (replace PROJECT)."
+(( ${#FAILED_ALERTS[@]} == 0 ))

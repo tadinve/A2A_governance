@@ -10,7 +10,7 @@
     {
       "displayName": "Any non-broker KMS sign in 5 min",
       "conditionThreshold": {
-        "filter": "metric.type=\"logging.googleapis.com/user/a2a_kms_sign_by_other\"",
+        "filter": "metric.type=\"logging.googleapis.com/user/a2a_kms_sign_by_other\" AND resource.type=one_of(\"cloudkms_cryptokey\",\"cloudkms_cryptokeyversion\",\"audited_resource\")",
         "aggregations": [
           {
             "alignmentPeriod": "300s",
