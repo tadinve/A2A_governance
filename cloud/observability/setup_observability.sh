@@ -115,7 +115,7 @@ if $APPLY && bq --project_id "$PROJECT_ID" show "$DATASET" >/dev/null 2>&1; then
   echo "  dataset $DATASET exists"
 else
   run bq --project_id "$PROJECT_ID" mk --dataset --default_table_expiration 7776000 \
-    --description "A2A audit log, 90-day retention (GOV-12 owner decision pending)" "${PROJECT_ID}:${DATASET}"
+    --description "A2A audit log, 90-day retention (GOV-12)" "${PROJECT_ID}:${DATASET}"
 fi
 if $APPLY && gcloud logging sinks describe "$SINK" --project "$PROJECT_ID" >/dev/null 2>&1; then
   echo "  sink $SINK exists"

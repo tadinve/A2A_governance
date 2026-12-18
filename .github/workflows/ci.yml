@@ -5,7 +5,7 @@ name: ci
 
 on:
   push:
-    branches: [main, agnt_gway]
+    branches: [main]
   pull_request:
 
 permissions:

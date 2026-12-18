@@ -5,15 +5,14 @@ Who may ship, what must be true before shipping, how a release is recorded, and 
 ## 1. Path to production
 
 ```text
-commit on agnt_gway ──CI gate──▶ pull request to main ──owner approves──▶ merge
-      ──▶ scripts/release_preflight.sh --tag ──▶ deploy from the tag ──▶ post-deploy checks
+commit on main ──CI gate──▶ scripts/release_preflight.sh --tag ──▶ deploy from the tag ──▶ post-deploy checks
 ```
 
 | Gate | What it proves | Where |
 |---|---|---|
 | CI `gate` job | 200+ tests, golden-dataset score 1.0, full local demo with refusals and metrics | `.github/workflows/ci.yml` |
 | CI `cloud-config` job | Agent evalset is valid ADK; the stub agent builds; every shell script parses | same |
-| Pull request review | A second person read the change; for `evals/golden/` changes, the Quality owner | GitHub branch protection on `main` (to configure: require the `ci` checks and one approval) |
+| Pull request review | A second person read the change; for `evals/golden/` changes, the Quality owner | **Not in use yet.** Work happens directly on `main` (owner decision, 2026-12-18) until a second contributor or a release branch is needed. Then: branch protection on `main`, requiring the `ci` checks and one approval. |
 | Preflight | The exact commit being deployed is clean and passes every gate *now* | `scripts/release_preflight.sh` |
 | Release record | Annotated tag `release-YYYYMMDD-<sha>` naming the gates, the CI result and the approver | `git show release-…` |
 
@@ -65,6 +64,15 @@ Every pause, resume and refused write is audited, and the *writes paused* alert 
 
 ## 6. Known gaps
 
-- **Branch protection isn't configured yet.** Until `ci` is a required check on `main`, the gate is advisory.
+- **No branch protection; work is directly on `main`.** CI runs on every push, but a failing run does not block it. The gate is advisory until a pull-request flow and branch protection are turned on.
 - **Agent Engine has no traffic splitting,** so there's no canary for the agents. A canary would mean deploying a second engine and routing a share of A2A calls to it (Chapter 6).
 - **UI state is instance-local SQLite.** Rollback and scale-out both need it moved to Cloud SQL or Firestore.
+
+## 7. Owner decisions (2026-12-18)
+
+These are accepted risks for a demo system, not production defaults.
+
+| Rule | Decision | Why | What production would do |
+|---|---|---|---|
+| GOV-12, prompts in telemetry | Keep `CAPTURE_PROMPTS=true`. Prompts, responses and Zoho data go into Cloud Trace. | The demo shows the prompts in Cloud Trace. The data is test data. | Default off; opt in for a debugging session; set an owner and retention for trace data. |
+| GOV-21, quantity on a drafted order | No cap. Procurement accepts the quantity the agent passes; the human approver is the only check. | Test system. The approver reviews the exact quantity and total before anything is approved. | Cap at the reorder plan or a per-SKU policy limit, and refuse anything above it unless a human set it. |

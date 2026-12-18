@@ -59,6 +59,9 @@ ADK="$CLOUD_ENV/bin/adk"
 # shows what the model was asked and answered, not only its token counts and
 # timings. That puts Zoho data and user text into Cloud Trace -- set
 # CAPTURE_PROMPTS=false to deploy without it.
+# Owner decision (GOV-12, 2026-12-18): keep it on. This is a demo system and
+# the demo shows the prompts in Cloud Trace. A production deployment would
+# default it to off and opt in per debugging session.
 CAPTURE_PROMPTS="${CAPTURE_PROMPTS:-true}"
 
 # The delegation key lives in Cloud KMS and is non-exportable. Agents receive
