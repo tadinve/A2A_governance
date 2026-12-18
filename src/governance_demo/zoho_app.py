@@ -125,6 +125,7 @@ def create_purchase_order(
     organization_id: str,
     authorization: str | None = Header(None),
     x_idempotency_key: str | None = Header(None),
+    x_requested_by: str | None = Header(None),
 ) -> dict:
     claims = _oauth_claims(authorization, "ZohoInventory.purchaseorders.CREATE")
     if organization_id != ORGANIZATION_ID:
@@ -159,6 +160,10 @@ def create_purchase_order(
         "status": "draft",
         "approval_status": "not_submitted",
         "created_by_oauth_client": claims["client_id"],
+        # The human on whose behalf the agent drafted this order, as verified
+        # from the delegation by the Procurement MCP. Approval compares against
+        # it (GOV-11). None when a caller supplies no requester.
+        "requested_by": (x_requested_by or "").strip().lower() or None,
     }
     po["draft_hash"] = _draft_hash(po)
     PURCHASE_ORDERS[po_id] = po
@@ -244,6 +249,10 @@ def approve_purchase_order(
     current_hash = _draft_hash(po)
     if payload.expected_draft_hash != current_hash or po["draft_hash"] != current_hash:
         raise HTTPException(409, "Draft changed after review; approval denied")
+    if po.get("requested_by") and po["requested_by"] == session["email"].lower():
+        record("zoho-emulator", "SEPARATION_OF_DUTIES_DENIED", user=session["email"], po_id=po_id)
+        raise HTTPException(403, "Separation of duties: the requester cannot approve "
+                                 "their own purchase order")
     po["status"] = "approved"
     po["approval_status"] = "approved"
     po["approved_by"] = session["email"]

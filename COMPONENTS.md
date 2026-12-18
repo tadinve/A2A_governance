@@ -13,7 +13,7 @@
 | Procurement MCP | Narrow write/status surface | create and status tools; no approval tool |
 | Zoho OAuth emulator | Model SaaS connector authentication | two opaque access tokens from separate refresh grants |
 | Zoho API emulator | Model items and purchase-order endpoints | PO transitions draft -> submitted -> approved |
-| Human approval | Keep approval outside agent authority | UI session, approver role, exact draft hash |
+| Human approval | Keep approval outside agent authority | UI session, approver role, exact draft hash, approver differs from requester |
 | OpenTelemetry | Trace execution across services | `evidence/*.spans.jsonl` |
 | Audit trail | Preserve provenance without secrets | `evidence/audit.jsonl` |
 

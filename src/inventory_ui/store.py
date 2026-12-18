@@ -147,6 +147,19 @@ def active_run_for(subject: str, scope_sku: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def runs_awaiting_approval(exclude_subject: str) -> list[dict[str, Any]]:
+    """Runs waiting on a human decision, excluding the caller's own requests.
+
+    An approver's queue never contains their own runs: they may not decide
+    them (separation of duties, GOV-11), so listing them would only invite a
+    refused click.
+    """
+    rows = connection().execute(
+        "SELECT * FROM runs WHERE state='AWAITING_APPROVAL' AND subject<>? "
+        "ORDER BY created_at", (exclude_subject,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def create_run(subject: str, org_id: str, scope_sku: str, state: str, mode: str) -> str:
     run_id = f"run_{uuid.uuid4().hex[:16]}"
     now = _now()

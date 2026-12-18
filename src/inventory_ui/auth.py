@@ -36,6 +36,12 @@ _USERS = {
         "password": os.getenv("DEMO_APPROVER_PASSWORD", "demo-approval-password"),
         "roles": ["inventory.read", "purchaseorder.approver"],
     },
+    # Starts inventory checks but cannot approve. Separation of duties (GOV-11)
+    # means a requester's draft must be decided by someone else.
+    "requester@example.com": {
+        "password": os.getenv("DEMO_REQUESTER_PASSWORD", "demo-requester-password"),
+        "roles": ["inventory.read"],
+    },
     "viewer@example.com": {
         "password": os.getenv("DEMO_VIEWER_PASSWORD", "demo-viewer-password"),
         "roles": ["inventory.read"],

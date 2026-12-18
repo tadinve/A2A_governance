@@ -4,7 +4,8 @@
 
 | Identity | Auth mechanism | Used for |
 |---|---|---|
-| Human requester/approver | Human access token or Zoho UI session | Initiate request; approve exact PO draft |
+| Human requester | Human access token or UI session | Initiate request; may not decide their own order |
+| Human approver | Zoho UI session or UI session with approver role | Approve or reject the exact PO draft requested by someone else |
 | Inventory/Procurement Agent | Signed workload credential plus delegated JWT | A2A and MCP authorization |
 | Zoho connector | OAuth client + refresh token -> access token | SaaS API access |
 
@@ -99,7 +100,7 @@ $$
 \text{allowed call}=\text{registered target}\cap\text{authenticated actor}\cap\text{audience}\cap\text{route policy}\cap\text{scope}
 $$
 
-Approval adds a separate invariant: authenticated approver, pending state, and exact draft-hash match.
+Approval adds a separate invariant: authenticated approver, pending state, exact draft-hash match, and an approver who is not the requester (separation of duties). The requester is taken from the verified delegation token by the Procurement MCP, never from agent-supplied arguments.
 
 ## Where the gateway sits
 

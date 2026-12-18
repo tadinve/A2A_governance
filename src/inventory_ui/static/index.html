@@ -51,6 +51,7 @@
         <button id="signinBtn">Sign in</button>
       </div>
       <p class="muted" style="margin:10px 0 0">Approval requires an authenticated approver. Identity comes from the server session, never from the page.</p>
+      <p class="muted" style="margin:6px 0 0">Separation of duties: request as <code>requester@example.com</code> / <code>demo-requester-password</code>, then sign in as the approver to decide. Nobody may decide their own request.</p>
     </div>
   </section>
 
@@ -59,6 +60,7 @@
       <button id="checkBtn">Check Inventory</button>
       <span id="runState" class="muted"></span>
     </div>
+    <div id="queue"></div>
 
     <h2>Inventory</h2>
     <div id="inventory"><p class="muted">No check run yet.</p></div>
@@ -82,6 +84,20 @@
 <script>
 const $ = id => document.getElementById(id);
 let runId = null, session = null, polling = null, busy = false;
+
+const isApprover = () => !!session && (session.roles || []).includes("purchaseorder.approver");
+
+async function loadQueue() {
+  if (!isApprover()) { $("queue").innerHTML = ""; return; }
+  let q;
+  try { q = await api("/api/approvals/pending"); } catch { return; }
+  $("queue").innerHTML = q.runs.length
+    ? `<div class="card" style="margin-top:12px"><strong>Waiting for your decision</strong><ul style="margin:8px 0 0;padding-left:18px">` +
+      q.runs.map(r => `<li><code>${r.run_id}</code> requested by ${r.requested_by} <button class="secondary" data-run="${r.run_id}">Review</button></li>`).join("") +
+      `</ul></div>`
+    : "";
+  $("queue").querySelectorAll("button[data-run]").forEach(b => b.onclick = () => { runId = b.dataset.run; startPolling(); });
+}
 
 const fmt = n => (n === null || n === undefined) ? "—" : (typeof n === "number" ? (+n).toLocaleString() : n);
 const clock = ts => new Date(ts * 1000).toLocaleTimeString();
@@ -112,6 +128,7 @@ async function boot() {
   if (session) {
     const active = await api("/api/inventory-checks/active");
     if (active.run_id) { runId = active.run_id; startPolling(); }  // survives refresh
+    await loadQueue();
   }
 }
 
@@ -158,7 +175,7 @@ async function poll() {
 }
 
 function draw(run) {
-  $("runState").textContent = `run ${run.run_id} · ${run.state}`;
+  $("runState").textContent = `run ${run.run_id} · ${run.state} · requested by ${run.requested_by}`;
   $("details").innerHTML =
     `<code>run_id ${run.run_id}</code><br><code>organization ${run.organization_id}</code><br>` +
     `<code>execution mode ${run.mode}</code>` +
@@ -195,7 +212,7 @@ function draw(run) {
   if (!run.drafts.length) {
     $("draft").innerHTML = `<p class="muted">No draft. A draft appears only when procurement returns one.</p>`;
   } else {
-    $("draft").innerHTML = run.drafts.map(drawDraft).join("");
+    $("draft").innerHTML = run.drafts.map(d => drawDraft(d, run)).join("");
     run.drafts.forEach(d => {
       const a = $(`approve_${d.draft_id}`), r = $(`reject_${d.draft_id}`);
       if (a) a.onclick = () => decide(d, "approve");
@@ -217,10 +234,17 @@ const CHIP = {
   NEEDS_REVIEW: ["bad", "Needs review"], SUBMISSION_UNKNOWN: ["bad", "Submission outcome unknown"],
 };
 
-function drawDraft(d) {
+function drawDraft(d, run) {
   const p = d.payload, [cls, label] = CHIP[d.state] || ["", d.state];
   const line = p.lines[0];
-  const canDecide = d.state === "AWAITING_APPROVAL";
+  const awaiting = d.state === "AWAITING_APPROVAL";
+  const ownRequest = run.requested_by === session?.subject;
+  // The server enforces both rules; the page only avoids offering a refused click.
+  const canDecide = awaiting && isApprover() && !ownRequest;
+  const waitNote = awaiting && !canDecide
+    ? `<p class="muted" style="margin:12px 0 0">${ownRequest
+        ? "You requested this order, so another approver must decide it (separation of duties)."
+        : "Waiting for an approver."}</p>` : "";
   const expired = d.approval?.expired;
   return `
   <div class="card">
@@ -242,6 +266,7 @@ function drawDraft(d) {
     </dl>
     ${p.provider_approval_available === false && d.provider_status ? `
       <p class="muted" style="margin:12px 0 0">Zoho has no approval workflow configured for purchase orders on this organization, so the order remains <code>draft</code> there. Approval above was recorded and enforced by this application. It has not been issued or sent to the supplier.</p>` : ""}
+    ${waitNote}
     ${canDecide ? `<div class="row" style="margin-top:16px">
        <button id="approve_${d.draft_id}">Approve &amp; Place Order</button>
        <button id="reject_${d.draft_id}" class="secondary">Reject</button>
@@ -311,6 +336,7 @@ async function decide(d, action) {
     });
   } catch (e) { alertBox(e.message); }
   startPolling();
+  loadQueue();
 }
 
 boot();

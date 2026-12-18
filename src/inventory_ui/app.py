@@ -133,14 +133,27 @@ def active_check(request: Request) -> dict:
 def _visible_run(request: Request, run_id: str) -> dict[str, Any]:
     """Load a run the caller is actually entitled to see.
 
-    Ownership and organization are checked on every read, so another signed-in
-    user cannot read someone else's run by guessing an id.
+    The requester may read their own run. An approver may read any run, because
+    deciding another person's request is the approver's job (GOV-11). Anyone
+    else gets a 404, so a run id cannot be probed by guessing.
     """
     user = auth.current_user(request)
     run = store.get_run(run_id)
-    if not run or run["subject"] != user["subject"]:
+    is_owner = bool(run) and run["subject"] == user["subject"]
+    is_approver = "purchaseorder.approver" in user["roles"]
+    if not run or not (is_owner or is_approver):
         raise HTTPException(404, "Run not found")
     return run
+
+
+@app.get("/api/approvals/pending")
+def pending_approvals(request: Request) -> dict:
+    """The approver's queue: other people's runs awaiting a decision."""
+    user = auth.require_approver(request)
+    return {"runs": [
+        {"run_id": r["run_id"], "requested_by": r["subject"], "scope_sku": r["scope_sku"],
+         "created_at": r["created_at"]}
+        for r in store.runs_awaiting_approval(exclude_subject=user["subject"])]}
 
 
 @app.get("/api/runs/{run_id}")
@@ -171,6 +184,7 @@ def read_run(request: Request, run_id: str) -> dict:
         })
     return {
         "run_id": run["run_id"],
+        "requested_by": run["subject"],
         "state": run["state"],
         "mode": run["mode"],
         "scope_sku": run["scope_sku"],
@@ -197,8 +211,15 @@ def _load_for_decision(request: Request, draft_id: str, body: Decision):
     if not draft:
         raise HTTPException(404, "Draft not found")
     run = store.get_run(draft["run_id"])
-    if not run or run["subject"] != user["subject"]:
+    if not run:
         raise HTTPException(404, "Draft not found")
+    # Separation of duties (GOV-11): whoever requested the order may not decide
+    # it, approve or reject. Recorded so the refusal is visible, not silent.
+    if run["subject"] == user["subject"]:
+        store.log(run["run_id"], "separation_of_duties_denied",
+                  f"{draft_id}: {user['subject']} requested this order")
+        raise HTTPException(403, "Separation of duties: the requester cannot decide "
+                                 "their own purchase order")
     if draft["version"] != body.expected_version:
         raise HTTPException(409, "Draft version moved; refresh and review again")
     # Bind the decision to the exact content that was displayed.

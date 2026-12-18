@@ -60,6 +60,10 @@ async def mcp(payload: dict, authorization: str | None = Header(None), x_gateway
         headers = {"Authorization": f"Bearer {zoho_token}"}
         if tool == "create_purchase_order_draft":
             headers["X-Idempotency-Key"] = str(args["idempotency_key"])
+            # The human the delegation names, from the verified token -- never
+            # from tool arguments the agent controls. Zoho uses it to refuse
+            # self-approval (GOV-11).
+            headers["X-Requested-By"] = str(claims.get("sub", ""))
             create = await client.post(
                 f"{ZOHO_URL}/api/v1/purchaseorders",
                 params={"organization_id": "demo-org-1001"},
