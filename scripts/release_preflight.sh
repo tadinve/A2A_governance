@@ -23,7 +23,12 @@ echo "   $TESTS"
 
 echo "== golden-dataset gate"
 uv run --frozen python scripts/run_offline_eval.py >/dev/null || fail "golden-dataset gate"
-EVAL="$(python3 -c 'import json; r=json.load(open("evidence/eval_results.json")); print(f"{r[\"passed\"]}/{r[\"total\"]} score {r[\"score\"]} golden {r[\"golden_sha256\"][:12]}")')"
+EVAL="$(python3 - <<'PY'
+import json
+r = json.load(open("evidence/eval_results.json"))
+print("%s/%s score %s golden %s" % (r["passed"], r["total"], r["score"], r["golden_sha256"][:12]))
+PY
+)"
 echo "   $EVAL"
 
 echo "== end-to-end demo"
