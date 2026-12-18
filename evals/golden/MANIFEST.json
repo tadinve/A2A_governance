@@ -1,0 +1,27 @@
+{
+  "suite": "purchasing_decisions",
+  "sha256": "4edaf73134eebae96274e51f451be8ee3c931fd6dca425440bc3929422d57fef",
+  "case_ids": [
+    "RD-001",
+    "RD-002",
+    "RD-003",
+    "RD-004",
+    "RD-005",
+    "RD-006",
+    "RD-007",
+    "RD-008",
+    "RD-009",
+    "RD-010",
+    "RD-011",
+    "RD-012",
+    "RD-013",
+    "RD-014",
+    "SK-001",
+    "SK-002",
+    "SK-003",
+    "SK-004",
+    "SK-005",
+    "SK-006"
+  ],
+  "note": "case_ids only grows; a removed case must be listed in retired.json"
+}
