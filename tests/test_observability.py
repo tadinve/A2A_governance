@@ -70,6 +70,7 @@ def test_refusals_are_logged_as_warnings_and_everything_else_as_info():
     assert audit.severity("REQUEST_DENIED") == "WARNING"
     assert audit.severity("CONTENT_BLOCKED") == "WARNING"
     assert audit.severity("BROKER_TOKEN_VERIFY_FAILED") == "WARNING"
+    assert audit.severity("WRITES_PAUSED") == "WARNING"
     assert audit.severity("PURCHASE_ORDER_APPROVED") == "INFO"
 
 

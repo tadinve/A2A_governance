@@ -17,6 +17,8 @@ from fastapi import FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
+from governance_demo import killswitch
+
 from . import auth, executor, security_plane, store
 from .telemetry import instrument_ui
 from .models import (
@@ -236,6 +238,13 @@ def _load_for_decision(request: Request, draft_id: str, body: Decision):
 @app.post("/api/purchase-orders/{draft_id}/approve")
 def approve(request: Request, draft_id: str, body: Decision) -> dict:
     user, draft, run, payload = _load_for_decision(request, draft_id, body)
+    # GOV-15: approval leads straight to a Zoho write, so it is refused while
+    # writes are paused. The draft stays awaiting approval; nothing is lost.
+    try:
+        killswitch.guard("inventory-ui", draft_id=draft_id)
+    except killswitch.WritesPaused as paused:
+        store.log(run["run_id"], "write_refused_paused", draft_id)
+        raise HTTPException(503, str(paused)) from None
 
     try:
         approval_id = store.record_approval(
@@ -310,6 +319,45 @@ def reject(request: Request, draft_id: str, body: Decision) -> dict:
     store.set_run_state(run["run_id"], RUN_COMPLETE)
     store.log(run["run_id"], "rejected", f"{draft_id} by {user['subject']}")
     return {"draft_id": draft_id, "state": PO_REJECTED, "approval_id": approval_id}
+
+
+# --- operations: kill switch (GOV-15) -----------------------------------------
+
+class PauseRequest(BaseModel):
+    reason: str
+
+
+def _require_operator(request: Request) -> dict[str, Any]:
+    user = auth.current_user(request)
+    if "agentops.operator" not in user["roles"]:
+        raise HTTPException(403, "Caller is not an AgentOps operator")
+    return user
+
+
+@app.get("/api/operations/writes")
+def writes_status(request: Request) -> dict:
+    auth.current_user(request)
+    return killswitch.status()
+
+
+@app.post("/api/operations/writes/pause")
+def pause_writes(request: Request, body: PauseRequest) -> dict:
+    auth.require_same_origin(request)
+    user = _require_operator(request)
+    try:
+        return killswitch.pause(user["subject"], body.reason)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/operations/writes/resume")
+def resume_writes(request: Request) -> dict:
+    auth.require_same_origin(request)
+    user = _require_operator(request)
+    try:
+        return killswitch.resume(user["subject"])
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @app.get("/api/security-plane")

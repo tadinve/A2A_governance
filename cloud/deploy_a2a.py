@@ -75,6 +75,8 @@ def main() -> int:
     # The same switch `adk deploy --otel_to_cloud` sets on the ADK agents. The
     # A2A template does not read it; procurement_a2a/telemetry.py does.
     env_vars["GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY"] = "true"
+    # GOV-15: deploy-time kill switch; WRITES_PAUSED=true bash cloud/... pauses writes.
+    env_vars["WRITES_PAUSED"] = os.environ.get("WRITES_PAUSED", "false")
     optional_org_id = os.environ.get("ZOHO_ORGANIZATION_ID", "").strip()
     if optional_org_id:
         env_vars["ZOHO_ORGANIZATION_ID"] = optional_org_id

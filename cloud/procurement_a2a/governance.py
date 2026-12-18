@@ -545,6 +545,13 @@ def create_draft(item_id: str, quantity: int, rate: float, vendor_id: str,
     `reference_number` actually provided. Build the reference from
     `operation_id()` and the guarantee is real.
     """
+    # GOV-15: the operator kill switch, deploy-time form. Agents on Agent Engine
+    # cannot see the UI's runtime pause record, so they honour WRITES_PAUSED,
+    # checked before Zoho is touched. Reads are never paused.
+    if os.getenv("WRITES_PAUSED", "").strip().lower() in {"1", "true", "yes"}:
+        raise ZohoPolicyError("Purchase-order writes are paused by an operator "
+                              "(WRITES_PAUSED). Nothing was created.")
+
     org = organization_id()
 
     try:

@@ -42,6 +42,13 @@ _USERS = {
         "password": os.getenv("DEMO_REQUESTER_PASSWORD", "demo-requester-password"),
         "roles": ["inventory.read"],
     },
+    # Operates the system: may pause and resume purchase-order writes (GOV-15).
+    # Deliberately not an approver: stopping writes and authorizing spend are
+    # different powers.
+    "operator@example.com": {
+        "password": os.getenv("DEMO_OPERATOR_PASSWORD", "demo-operator-password"),
+        "roles": ["inventory.read", "agentops.operator"],
+    },
     "viewer@example.com": {
         "password": os.getenv("DEMO_VIEWER_PASSWORD", "demo-viewer-password"),
         "roles": ["inventory.read"],

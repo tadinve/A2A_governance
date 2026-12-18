@@ -49,7 +49,21 @@ bash deploy_to_gcp.sh "$GOOGLE_CLOUD_PROJECT"
 
 **Never roll back by hand-editing production.** Every rollback is a deploy of a known, tagged, previously gated state.
 
-## 5. Known gaps
+## 5. Kill switch (GOV-15)
+
+Stop every purchase-order write without a deploy. Reads, stock checks and rejections continue; approvals are refused with HTTP 503 and drafts wait.
+
+| Where | How to pause | Takes effect |
+|---|---|---|
+| Deployed UI (the cloud approval point) | Sign in as an `agentops.operator`; `POST /api/operations/writes/pause` with a reason | Immediately |
+| Local demo | `uv run python scripts/kill_switch.py pause --by NAME --reason WHY` | Immediately |
+| Agents on Agent Engine, and anything that must stay paused across restarts | Redeploy with `WRITES_PAUSED=true` (the deploy scripts pass it through) | Minutes (agents update in place) |
+
+Every pause, resume and refused write is audited, and the *writes paused* alert fires on every pause, so a pause is never silent or forgotten. An operator can pause; only an approver can approve. These are different powers held by different roles.
+
+**Caveat:** the UI's runtime pause record lives in the instance. A new revision starts unpaused unless `WRITES_PAUSED=true` is set at deploy time. During an incident, pause both ways.
+
+## 6. Known gaps
 
 - **Branch protection isn't configured yet.** Until `ci` is a required check on `main`, the gate is advisory.
 - **Agent Engine has no traffic splitting,** so there's no canary for the agents. A canary would mean deploying a second engine and routing a share of A2A calls to it (Chapter 6).

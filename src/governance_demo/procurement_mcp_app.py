@@ -5,6 +5,7 @@ from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 
 from .audit import record
+from . import killswitch
 from .security import bearer_token, current_actor, decode_token, scopes
 from .settings import ZOHO_URL, load_json
 from .telemetry import instrument_fastapi
@@ -54,6 +55,13 @@ async def mcp(payload: dict, authorization: str | None = Header(None), x_gateway
     required = {"create_purchase_order_draft": "purchaseorder.create", "get_purchase_order_status": "purchaseorder.read"}.get(tool)
     if not required or required not in scopes(claims):
         raise HTTPException(403, "Tool is not exposed or semantic scope is missing")
+    if tool == "create_purchase_order_draft":
+        # GOV-15: the operator kill switch, checked before any call to Zoho --
+        # including the OAuth token fetch.
+        try:
+            killswitch.guard("zoho-procurement-mcp", tool=tool)
+        except killswitch.WritesPaused as paused:
+            raise HTTPException(503, str(paused)) from None
 
     async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
         zoho_token = await _zoho_token(client)

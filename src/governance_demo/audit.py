@@ -23,7 +23,7 @@ def _safe(details: dict[str, Any]) -> dict[str, Any]:
 
 # Refusals and failures are what an operator alerts on, so they are logged at
 # WARNING: a log-based metric or alert can then filter on severity alone.
-_WARNING_SUFFIXES = ("_DENIED", "_REJECTED", "_BLOCKED", "_FAILED")
+_WARNING_SUFFIXES = ("_DENIED", "_REJECTED", "_BLOCKED", "_FAILED", "_PAUSED")
 
 _URL = re.compile(r"https?://\S+")
 
