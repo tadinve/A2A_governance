@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 from pydantic import BaseModel
 
+from . import token_cache
 from .http_clients import shared_async_client
 from .audit import record
 from .security import bearer_token, decode_token, public_claims
@@ -30,9 +31,15 @@ class AskRequest(BaseModel):
 
 
 async def _agent_token(client: httpx.AsyncClient, audience: str, scope: str) -> str:
+    """This agent's own credential token: cached until near expiry (never a human's token)."""
+    cached = token_cache.get(AGENT_ID, audience, scope)
+    if cached:
+        return cached
     response = await client.post(f"{IDP_URL}/oauth/token", data={"grant_type": "client_credentials", "audience": audience, "scope": scope}, auth=(AGENT_ID, AGENT_SECRET))
     response.raise_for_status()
-    return response.json()["access_token"]
+    body = response.json()
+    token_cache.put(AGENT_ID, audience, scope, body["access_token"], body.get("expires_in"))
+    return body["access_token"]
 
 
 async def _exchange(client: httpx.AsyncClient, subject_token: str, audience: str, scope: str) -> dict:

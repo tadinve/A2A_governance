@@ -7,6 +7,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from opentelemetry import trace
 
+from . import token_cache
 from .http_clients import shared_async_client
 from .audit import record
 from .security import bearer_token, decode_token, public_claims
@@ -30,11 +31,17 @@ ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 
 
 async def _exchange(client: httpx.AsyncClient, subject_token: str, audience: str, scope: str) -> dict:
-    actor = await client.post(f"{IDP_URL}/oauth/token", data={"grant_type": "client_credentials", "audience": "sts", "scope": "token.exchange"}, auth=(AGENT_ID, AGENT_SECRET))
-    actor.raise_for_status()
+    # This agent's own credential token, cached until near expiry; the
+    # delegated token below carries the human and is minted per request.
+    actor_token = token_cache.get(AGENT_ID, "sts", "token.exchange")
+    if not actor_token:
+        actor = await client.post(f"{IDP_URL}/oauth/token", data={"grant_type": "client_credentials", "audience": "sts", "scope": "token.exchange"}, auth=(AGENT_ID, AGENT_SECRET))
+        actor.raise_for_status()
+        actor_token = actor.json()["access_token"]
+        token_cache.put(AGENT_ID, "sts", "token.exchange", actor_token, actor.json().get("expires_in"))
     response = await client.post(
         f"{IDP_URL}/oauth/token",
-        data={"grant_type": TOKEN_EXCHANGE_GRANT, "subject_token": subject_token, "subject_token_type": ACCESS_TOKEN_TYPE, "actor_token": actor.json()["access_token"], "actor_token_type": ACCESS_TOKEN_TYPE, "audience": audience, "scope": scope},
+        data={"grant_type": TOKEN_EXCHANGE_GRANT, "subject_token": subject_token, "subject_token_type": ACCESS_TOKEN_TYPE, "actor_token": actor_token, "actor_token_type": ACCESS_TOKEN_TYPE, "audience": audience, "scope": scope},
         auth=(AGENT_ID, AGENT_SECRET),
     )
     response.raise_for_status()
