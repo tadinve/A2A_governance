@@ -1,0 +1,56 @@
+# Release and rollback
+
+Who may ship, what must be true before shipping, how a release is recorded, and how to undo it (GOV-14).
+
+## 1. Path to production
+
+```text
+commit on agnt_gway ──CI gate──▶ pull request to main ──owner approves──▶ merge
+      ──▶ scripts/release_preflight.sh --tag ──▶ deploy from the tag ──▶ post-deploy checks
+```
+
+| Gate | What it proves | Where |
+|---|---|---|
+| CI `gate` job | 200+ tests, golden-dataset score 1.0, full local demo with refusals and metrics | `.github/workflows/ci.yml` |
+| CI `cloud-config` job | Agent evalset is valid ADK; the stub agent builds; every shell script parses | same |
+| Pull request review | A second person read the change; for `evals/golden/` changes, the Quality owner | GitHub branch protection on `main` (to configure: require the `ci` checks and one approval) |
+| Preflight | The exact commit being deployed is clean and passes every gate *now* | `scripts/release_preflight.sh` |
+| Release record | Annotated tag `release-YYYYMMDD-<sha>` naming the gates, the CI result and the approver | `git show release-…` |
+
+A model, prompt or tool change also needs the trajectory evaluation (`scripts/run_agent_eval.sh`), old and new model side by side, approved by the Quality owner (GOV-18).
+
+## 2. Deploy
+
+Deployment is a human step, never automatic:
+
+```bash
+source init.sh
+RELEASE_APPROVER="Name" bash scripts/release_preflight.sh --tag
+git push origin release-YYYYMMDD-<sha>
+bash deploy_to_gcp.sh "$GOOGLE_CLOUD_PROJECT"
+```
+
+## 3. After deploying
+
+1. Run `~/venv/a2agov-cloud/bin/python cloud/verify_cloud.py`. It checks the live IAM, identities and broker policy, not the source.
+2. Watch the *A2A Governance - Operations* dashboard for 30 minutes. A refusal spike right after a deploy usually means configuration: a key, an audience or a URL.
+3. Do one purchasing round trip in the UI: sign in as the requester and check stock, then sign in as the approver and approve.
+
+## 4. Rollback
+
+**Decide first, then act.** Roll back when the post-deploy checks fail, a CRITICAL alert fires, or the refusal-spike or 5xx alert fires and the cause isn't obvious within 15 minutes. The AgentOps owner decides. Rolling back is always allowed; debugging forward in production isn't.
+
+| Component | How it is deployed | How to roll back | Caveat |
+|---|---|---|---|
+| Purchasing UI (Cloud Run `a2a-inventory-ui`) | New revision per image; the tag is a digest of the source | `gcloud run revisions list --service a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION`, then `gcloud run services update-traffic a2a-inventory-ui --region $GOOGLE_CLOUD_LOCATION --to-revisions PREVIOUS=100` | UI state (runs, drafts, approvals) is SQLite inside the instance and **does not survive a revision change**. Pending approvals must be re-requested. Durable state is a known gap. |
+| Auth Broker (Cloud Run `a2a-auth-broker`) | Same | Same command, service `a2a-auth-broker` | The signing key is in KMS, so a rollback doesn't change keys. |
+| Agents (Agent Engine) | `deploy_agents.sh` and `deploy_a2a.py` **update the engines in place**; there are no revisions to switch | Check out the previous release tag and redeploy: `git checkout release-…-<prev>` then `bash deploy_to_gcp.sh "$GOOGLE_CLOUD_PROJECT"` | Slower (minutes per agent). Snapshot the engines first if unsure (`cloud/rollback/pre_kms_cutover.json` shows the format). |
+| Observability (`cloud/observability/`) | `setup_observability.sh --apply` | Re-run it from the previous tag with `--replace` | Alert history is kept. |
+
+**Never roll back by hand-editing production.** Every rollback is a deploy of a known, tagged, previously gated state.
+
+## 5. Known gaps
+
+- **Branch protection isn't configured yet.** Until `ci` is a required check on `main`, the gate is advisory.
+- **Agent Engine has no traffic splitting,** so there's no canary for the agents. A canary would mean deploying a second engine and routing a share of A2A calls to it (Chapter 6).
+- **UI state is instance-local SQLite.** Rollback and scale-out both need it moved to Cloud SQL or Firestore.

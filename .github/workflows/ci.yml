@@ -1,0 +1,81 @@
+# Release gate (GOV-14): nothing merges to main unless every check here passes.
+# Mark this workflow as a required status check on main in the repository's
+# branch protection settings; that setting, not this file, is what blocks.
+name: ci
+
+on:
+  push:
+    branches: [main, agnt_gway]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Same layout as a developer machine: environments under ~/venv, never .venv.
+  UV_PROJECT_ENVIRONMENT: /home/runner/venv/a2agov
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install (locked)
+        run: uv sync --frozen
+
+      - name: Unit and governance tests
+        run: uv run --frozen pytest -q
+
+      - name: Golden-dataset gate (purchasing decisions)
+        run: uv run --frozen python scripts/run_offline_eval.py
+
+      - name: End-to-end local demo (9 services, refusals, audit, metrics)
+        run: bash scripts/verify.sh
+
+      - name: Metrics report
+        if: always()
+        run: uv run --frozen python scripts/metrics_report.py || true
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ github.sha }}
+          path: |
+            evidence/eval_results.json
+            evidence/metrics.json
+            evidence/audit.jsonl
+          if-no-files-found: warn
+
+  cloud-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_PROJECT_ENVIRONMENT: /home/runner/venv/a2agov-cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Install deploy tooling (locked)
+        run: uv sync --frozen --project cloud
+      - name: Agent evalset matches ADK's schema and the stub agent builds
+        run: |
+          uv run --frozen --project cloud python - <<'PY'
+          import sys
+          from pathlib import Path
+          from google.adk.evaluation.eval_set import EvalSet
+          EvalSet.model_validate_json(Path("evals/agent/inventory_agent.evalset.json").read_text())
+          sys.path.insert(0, "evals/agent")
+          import stub_inventory_agent.agent as a
+          assert a.root_agent.instruction
+          print("evalset valid; stub agent builds")
+          PY
+      - name: Shell scripts parse
+        run: for f in scripts/*.sh cloud/*.sh cloud/observability/*.sh deploy_to_gcp.sh; do bash -n "$f"; done
