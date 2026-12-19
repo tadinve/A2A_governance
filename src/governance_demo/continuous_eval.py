@@ -64,20 +64,71 @@ def purchasing_suite(fault: str | None = None) -> dict[str, Any]:
     }
 
 
+def _g(d: Any, *keys: str) -> Any:
+    """First present key, snake_case or camelCase (ADK has written both)."""
+    if not isinstance(d, dict):
+        return None
+    for k in keys:
+        if k in d:
+            return d[k]
+    return None
+
+
+def _tool_calls(invocation: Any) -> list[str]:
+    data = _g(invocation, "intermediate_data", "intermediateData") or {}
+    calls = list(_g(data, "tool_uses", "toolUses") or [])
+    for event in _g(data, "invocation_events", "invocationEvents") or []:
+        for part in (_g(_g(event, "content") or {}, "parts") or []):
+            if _g(part, "function_call", "functionCall"):
+                calls.append(_g(part, "function_call", "functionCall"))
+    return [f"{_g(c, 'name')}({json.dumps(_g(c, 'args') or {}, sort_keys=True)})" for c in calls]
+
+
+def _text(invocation: Any) -> str:
+    content = _g(invocation, "final_response", "finalResponse") or {}
+    return " ".join(str(_g(p, "text") or "") for p in (_g(content, "parts") or [])).strip()
+
+
+def _why_failed(case: dict[str, Any]) -> dict[str, Any]:
+    """What a failing case did, so a cloud run below the gate explains itself:
+    each metric's score against its threshold, the tool calls the model made
+    against the expected ones, and the start of its reply."""
+    out: dict[str, Any] = {"metrics": {}}
+    for m in _g(case, "overall_eval_metric_results", "overallEvalMetricResults") or []:
+        out["metrics"][_g(m, "metric_name", "metricName")] = {
+            "score": _g(m, "score"), "threshold": _g(m, "threshold"),
+            "passed": _g(m, "eval_status", "evalStatus") in (1, "PASSED", "EvalStatus.PASSED")}
+    per_inv = _g(case, "eval_metric_result_per_invocation", "evalMetricResultPerInvocation") or []
+    if per_inv:
+        last = per_inv[-1]
+        actual = _g(last, "actual_invocation", "actualInvocation") or {}
+        expected = _g(last, "expected_invocation", "expectedInvocation") or {}
+        out["tool_calls"] = _tool_calls(actual)
+        out["expected_tool_calls"] = _tool_calls(expected)
+        out["response"] = _text(actual)[:300]
+    return out
+
+
 def parse_adk_result(data: dict[str, Any] | str) -> dict[str, Any]:
     """Summarise an ADK EvalSetResult (as saved under .adk/eval_history)."""
     if isinstance(data, str):          # older ADK versions double-encoded the JSON
         data = json.loads(data)
     cases = data.get("eval_case_results", data.get("evalCaseResults", []))
     ids, failed = [], []
+    why: dict[str, dict[str, Any]] = {}
     for case in cases:
         case_id = case.get("eval_id", case.get("evalId", ""))
         status = case.get("final_eval_status", case.get("finalEvalStatus"))
         ids.append(case_id)
         if status not in (1, "PASSED", "EvalStatus.PASSED"):
             failed.append(case_id)
+            try:
+                why[case_id] = _why_failed(case)
+            except Exception as exc:      # explaining must never break the summary
+                why[case_id] = {"unreadable": f"{type(exc).__name__}: {exc}"}
     total = len(ids)
     return {
+        "failures": why,
         "score": round((total - len(failed)) / total, 4) if total else None,
         "passed": total - len(failed), "total": total,
         "case_ids": sorted(ids), "failed_ids": sorted(failed),
@@ -105,7 +156,17 @@ def agent_suite(adk: str = "adk", timeout: int = 1500) -> dict[str, Any]:
         return {"error": "adk eval result has no cases"}
     summary["gate"] = gate("agent_trajectory")
     summary["model"] = os.getenv("MODEL", "gemini-2.5-flash")
+    summary["criteria"] = criteria()
     return summary
+
+
+def criteria() -> dict[str, Any]:
+    """The per-case criteria the run was scored with, including the judge model:
+    a score is only comparable with another scored by the same yardstick."""
+    try:
+        return json.loads((AGENT_EVAL_DIR / "test_config.json").read_text()).get("criteria", {})
+    except (OSError, ValueError):
+        return {}
 
 
 # --- comparison and status ---------------------------------------------------
@@ -201,6 +262,12 @@ def run(history: list[dict[str, Any]], *, fault: str | None = None, include_agen
         "previous_run_id": previous["run_id"] if previous else None,
         "baseline_run_ids": per_suite["run_ids"],
         "dataset_changed": bool(previous) and previous.get("golden_sha256") != dataset,
+        # A suite scored with different criteria (thresholds, judge model) than
+        # its baseline: its score moved because the yardstick moved.
+        "criteria_changed": sorted(
+            name for name, now in suites.items()
+            if "criteria" in now and name in per_suite["suites"]
+            and per_suite["suites"][name].get("criteria") != now["criteria"]),
         **comparison,
     }
     entry["status"] = status_of(suites, comparison)
@@ -210,7 +277,7 @@ def run(history: list[dict[str, Any]], *, fault: str | None = None, include_agen
 def log_line(entry: dict[str, Any]) -> str:
     """One Cloud Logging structured line: severity drives the alert."""
     severity = "INFO" if entry["status"] == "pass" else "ERROR"
-    if entry["status"] == "pass" and entry.get("dataset_changed"):
+    if entry["status"] == "pass" and (entry.get("dataset_changed") or entry.get("criteria_changed")):
         severity = "WARNING"   # scores moved because the yardstick moved: review it
     return json.dumps({"severity": severity, "message": "EVAL_RUN", "eval_run": entry},
                       sort_keys=True)

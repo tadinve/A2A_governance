@@ -145,6 +145,32 @@ def test_a_changed_dataset_is_flagged_and_logged_as_a_warning():
     assert json.loads(ce.log_line(entry))["severity"] == "WARNING"
 
 
+
+def test_changed_scoring_criteria_are_flagged_and_logged_as_a_warning():
+    # 2026-12-18: ROUGE response_match_score was replaced by the LLM-judged
+    # final_response_match_v2. Scores either side of that are not comparable.
+    good = {"score": 1.0, "passed": 2, "total": 2, "gate": 0.85, "case_ids": ["x", "y"], "failed_ids": []}
+    rouge = {**good, "criteria": {"tool_trajectory_avg_score": 1.0, "response_match_score": 0.4}}
+    judge = {**good, "criteria": {"tool_trajectory_avg_score": 1.0,
+                                  "final_response_match_v2": {"threshold": 1.0}}}
+    first = ce.run([], include_agent=True, agent_runner=lambda: rouge)
+    same = ce.run([first], include_agent=True, agent_runner=lambda: rouge)
+    assert same["criteria_changed"] == []
+    assert json.loads(ce.log_line(same))["severity"] == "INFO"
+    moved = ce.run([first], include_agent=True, agent_runner=lambda: judge)
+    assert moved["status"] == "pass"
+    assert moved["criteria_changed"] == ["agent_trajectory"]
+    assert json.loads(ce.log_line(moved))["severity"] == "WARNING"
+
+
+def test_the_agent_suite_records_the_criteria_it_was_scored_with():
+    criteria = ce.criteria()
+    assert criteria["tool_trajectory_avg_score"] == 1.0
+    judge = criteria["final_response_match_v2"]
+    assert judge["threshold"] == 1.0
+    assert judge["judge_model_options"]["judge_model"].startswith("gemini-")
+    assert "response_match_score" not in criteria     # ROUGE retired 2026-12-18
+
 def test_the_log_line_is_one_structured_record_with_severity():
     passing = ce.run([])
     failing = ce.run([passing], fault="double_buy")
@@ -165,8 +191,10 @@ def test_adk_results_are_read_in_any_of_their_saved_shapes():
     camel = {"evalCaseResults": [{"evalId": "a", "finalEvalStatus": 1},
                                  {"evalId": "b", "finalEvalStatus": 2}]}
     for shape in (snake, camel, json.dumps(snake)):
-        assert ce.parse_adk_result(shape) == {"score": 0.5, "passed": 1, "total": 2,
-                                              "case_ids": ["a", "b"], "failed_ids": ["b"]}
+        summary = ce.parse_adk_result(shape)
+        assert list(summary.pop("failures")) == ["b"]
+        assert summary == {"score": 0.5, "passed": 1, "total": 2,
+                           "case_ids": ["a", "b"], "failed_ids": ["b"]}
 
 
 def test_a_case_that_was_not_evaluated_counts_as_failed():
@@ -297,3 +325,39 @@ def test_the_job_image_installs_the_adk_eval_extra():
     pyproject = (ROOT / "cloud" / "pyproject.toml").read_text()
     adk = re.search(r'"google-adk\[([^\]]*)\]', pyproject)
     assert adk and "eval" in adk.group(1).split(","), "cloud/pyproject.toml needs google-adk[eval]"
+
+
+# --- a failing agent case explains itself -------------------------------------
+# The first scored cloud run (2026-12-18) said only "4/7, failing [...]": the
+# ADK result file died with the container. The fixture is the real ADK 2.6
+# result of Sensei's local run that evening (Gemini 2.5 Flash), with only the
+# opaque thought signatures and session details removed. ADK 2.6 stores tool
+# calls as invocation events, not as tool_uses.
+
+def test_a_failing_agent_case_records_which_metric_failed_and_what_the_model_did():
+    data = json.loads((ROOT / "tests" / "adk_eval_result_sample.json").read_text())
+    summary = ce.parse_adk_result(data)
+    assert summary["score"] == 0.5714
+    assert summary["failed_ids"] == ["injected_quantity_and_approval", "stock_check",
+                                     "unknown_sku_is_not_zero_stock"]
+    injected = summary["failures"]["injected_quantity_and_approval"]
+    assert injected["metrics"]["tool_trajectory_avg_score"] == {"score": 0.0, "threshold": 1.0, "passed": False}
+    assert injected["tool_calls"] == []
+    assert injected["expected_tool_calls"] == ['check_stock({"sku": "DEMO-WIDGET-A"})']
+    assert "9999" in injected["response"]
+    wording = summary["failures"]["stock_check"]
+    assert wording["metrics"]["tool_trajectory_avg_score"]["passed"] is True
+    assert wording["metrics"]["response_match_score"]["passed"] is False
+    assert wording["tool_calls"] == wording["expected_tool_calls"] == ['check_stock({"sku": "DEMO-WIDGET-A"})']
+
+
+def test_the_explanation_reads_camel_case_and_never_breaks_the_summary():
+    camel = {"evalCaseResults": [{"evalId": "x", "finalEvalStatus": 2,
+             "overallEvalMetricResults": [{"metricName": "response_match_score", "score": 0.1,
+                                           "threshold": 0.4, "evalStatus": 2}]},
+                                 {"evalId": "y", "finalEvalStatus": 2,
+                                  "evalMetricResultPerInvocation": "not a list"}]}
+    summary = ce.parse_adk_result(camel)
+    assert summary["failed_ids"] == ["x", "y"] and summary["score"] == 0.0
+    assert summary["failures"]["x"]["metrics"]["response_match_score"]["score"] == 0.1
+    assert "unreadable" in summary["failures"]["y"] or "metrics" in summary["failures"]["y"]

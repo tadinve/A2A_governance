@@ -1,0 +1,31 @@
+{
+  "displayName": "A2A: scheduled evaluation did not run",
+  "severity": "WARNING",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "No `EVAL_RUN` record has arrived for about 24.5 hours, so the nightly evaluation (Cloud Run Job `a2a-eval-nightly`, 06:00 America/Los_Angeles) missed a night. A missed night is not a pass: nothing measured the agent since the last run.\n\n1. Did the scheduler fire? `gcloud scheduler jobs describe a2a-eval-nightly --location us-central1` (state, lastAttemptTime, status). A paused or deleted scheduler job explains it.\n2. Did the job start? `gcloud run jobs executions list --job a2a-eval-nightly --region us-central1 --limit 3`. An execution that crashed before printing its result appears here but wrote no `EVAL_RUN` line: read its logs.\n3. Run it now: `gcloud run jobs execute a2a-eval-nightly --region us-central1 --wait`. The alert closes when the record arrives.\n\nCloud Monitoring cannot see further than 25 hours for an absence, and it stays silent if the job itself was deleted. The reaper never deletes Cloud Run jobs.\n\n**Owner:** AgentOps."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "No evaluation run recorded for 24.5 hours",
+      "conditionAbsent": {
+        "filter": "metric.type=\"logging.googleapis.com/user/a2a_eval_runs\" AND resource.type=\"cloud_run_job\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "duration": "87600s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  }
+}

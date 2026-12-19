@@ -99,3 +99,18 @@ def test_every_alert_condition_names_a_resource_type():
         for condition in _json(path)["conditions"]:
             spec = condition.get("conditionThreshold") or condition.get("conditionAbsent") or {}
             assert "resource.type" in spec.get("filter", ""), f"{path.name}: {condition['displayName']}"
+
+
+def test_a_missed_night_of_evaluation_raises_an_alert_within_monitorings_limits():
+    """A daily job needs an absence window longer than a day; Cloud Monitoring
+    allows at most 25 hours of alignment plus duration for a metric absence."""
+    policy = _json(OBS / "alerts" / "eval_not_run.json")
+    (condition,) = policy["conditions"]
+    absent = condition["conditionAbsent"]
+    assert "a2a_eval_runs" in absent["filter"]
+    duration = int(absent["duration"].rstrip("s"))
+    alignment = int(absent["aggregations"][0]["alignmentPeriod"].rstrip("s"))
+    assert duration > 24 * 3600, "a daily run must not look missing between runs"
+    assert duration % 60 == 0 and duration + alignment <= 25 * 3600
+    # Every status counts as a run: summed into one series, not one per status.
+    assert absent["aggregations"][0]["crossSeriesReducer"] == "REDUCE_SUM"

@@ -54,12 +54,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             say(f"  {name}: {suite['passed']}/{suite['total']} score {suite['score']} (gate {suite['gate']})"
                 + (f"  failing {suite['failed_ids']}" if suite["failed_ids"] else ""))
+            for case_id, why in (suite.get("failures") or {}).items():
+                say(f"    {case_id}:")
+                for metric, m in (why.get("metrics") or {}).items():
+                    say(f"      {metric}: {m.get('score')} (needs {m.get('threshold')})"
+                        + ("" if m.get("passed") else "  FAILED"))
+                if "tool_calls" in why:
+                    say(f"      tools called:   {why['tool_calls']}")
+                    say(f"      tools expected: {why['expected_tool_calls']}")
+                    say(f"      reply: {why.get('response', '')[:200]!r}")
+                if "unreadable" in why:
+                    say(f"      (result unreadable: {why['unreadable']})")
     for name, ids in entry["newly_failing"].items():
         say(f"  REGRESSION in {name}: newly failing {ids} (vs {entry.get('baseline_run_ids', {}).get(name, entry['previous_run_id'])})")
     for name, ids in entry["newly_passing"].items():
         say(f"  recovered in {name}: {ids}")
     if entry["dataset_changed"]:
         say("  note: the golden dataset changed since the previous run")
+    if entry.get("criteria_changed"):
+        say(f"  note: scoring criteria changed since the baseline for {entry['criteria_changed']}")
     say(f"  history: {args.history}")
     return 0 if entry["status"] == "pass" else 1
 

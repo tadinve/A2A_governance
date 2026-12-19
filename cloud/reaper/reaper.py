@@ -14,8 +14,9 @@ What it deletes, in the project and region -- only what this repo deploys:
 
 * its **Agent Runtime deployments** (reasoningEngines named in OWNED_AGENTS),
   with ``force=true`` so their sessions go too -- agents bill while deployed;
-* its **Cloud Run services** (names starting ``a2a-``) -- the purchasing UI
-  runs with min-instances 1, so it bills around the clock even when idle.
+* its **Cloud Run services** (names starting ``a2a-``) -- they scale to zero
+  by default now (``UI_MIN_INSTANCES=0``), but a deploy with min-instances 1
+  bills around the clock, and a clean slate is what the redeploy expects.
 
 Anything else is left alone: a lab project also holds the lab's own
 infrastructure (the first dry run found a ``remote-browser-vm1`` service), and
